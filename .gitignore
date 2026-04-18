@@ -1,0 +1,6 @@
+*.test
+*.out
+coverage.txt
+.DS_Store
+.env
+vendor/

@@ -1,0 +1,89 @@
+package poststack
+
+import (
+	"context"
+	"fmt"
+)
+
+// APIKeysResource exposes /api-keys endpoints.
+type APIKeysResource struct {
+	client *Client
+}
+
+// APIKeyPermission is the scope of an API key.
+type APIKeyPermission string
+
+const (
+	APIKeyPermissionFullAccess    APIKeyPermission = "full_access"
+	APIKeyPermissionSendingAccess APIKeyPermission = "sending_access"
+)
+
+// APIKeyMode indicates whether an API key is live or test.
+type APIKeyMode string
+
+const (
+	APIKeyModeLive APIKeyMode = "live"
+	APIKeyModeTest APIKeyMode = "test"
+)
+
+// APIKey is an API-key record. The secret is only returned on creation.
+type APIKey struct {
+	ID         int              `json:"id"`
+	Name       string           `json:"name"`
+	KeyPrefix  string           `json:"keyPrefix"`
+	Permission APIKeyPermission `json:"permission"`
+	Mode       APIKeyMode       `json:"mode"`
+	DomainID   *int             `json:"domainId"`
+	LastUsedAt *string          `json:"lastUsedAt,omitempty"`
+	ExpiresAt  *string          `json:"expiresAt,omitempty"`
+	CreatedAt  string           `json:"createdAt"`
+}
+
+// CreateAPIKeyInput is the payload for POST /api-keys.
+type CreateAPIKeyInput struct {
+	Name       string           `json:"name"`
+	Permission APIKeyPermission `json:"permission"`
+	Mode       APIKeyMode       `json:"mode,omitempty"`
+	DomainID   string           `json:"domain_id,omitempty"`
+}
+
+// APIKeyListResponse wraps the list-keys result.
+type APIKeyListResponse struct {
+	Keys []APIKey `json:"keys"`
+}
+
+// Create mints a new API key.
+func (r *APIKeysResource) Create(ctx context.Context, input *CreateAPIKeyInput) (*APIKey, error) {
+	out := &APIKey{}
+	if err := r.client.post(ctx, "/api-keys", input, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// List returns all API keys for the team.
+func (r *APIKeysResource) List(ctx context.Context, params *ListParams) (*APIKeyListResponse, error) {
+	out := &APIKeyListResponse{}
+	if err := r.client.get(ctx, "/api-keys", listParamsValues(params), out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// Get fetches a single API-key record.
+func (r *APIKeysResource) Get(ctx context.Context, id int) (*APIKey, error) {
+	out := &APIKey{}
+	if err := r.client.get(ctx, fmt.Sprintf("/api-keys/%d", id), nil, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// Revoke deletes / disables an API key.
+func (r *APIKeysResource) Revoke(ctx context.Context, id int) (*SuccessResponse, error) {
+	out := &SuccessResponse{}
+	if err := r.client.delete(ctx, fmt.Sprintf("/api-keys/%d", id), out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
