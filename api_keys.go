@@ -26,7 +26,11 @@ const (
 	APIKeyModeTest APIKeyMode = "test"
 )
 
-// APIKey is an API-key record. The secret is only returned on creation.
+// APIKey is an API-key record.
+//
+// Key is the plaintext secret and is only populated on responses from
+// Create and Rotate — the server keeps only a peppered hash and cannot
+// re-issue. List/Get responses leave Key empty.
 type APIKey struct {
 	ID         int              `json:"id"`
 	Name       string           `json:"name"`
@@ -37,6 +41,7 @@ type APIKey struct {
 	LastUsedAt *string          `json:"lastUsedAt,omitempty"`
 	ExpiresAt  *string          `json:"expiresAt,omitempty"`
 	CreatedAt  string           `json:"createdAt"`
+	Key        string           `json:"key,omitempty"`
 }
 
 // CreateAPIKeyInput is the payload for POST /api-keys.
@@ -83,6 +88,17 @@ func (r *APIKeysResource) Get(ctx context.Context, id int) (*APIKey, error) {
 func (r *APIKeysResource) Revoke(ctx context.Context, id int) (*SuccessResponse, error) {
 	out := &SuccessResponse{}
 	if err := r.client.delete(ctx, fmt.Sprintf("/api-keys/%d", id), out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// Rotate atomically replaces an API key's secret. The returned APIKey
+// carries the new plaintext Key — store it immediately, this is the only
+// time it's exposed. Name, permission, mode, and domain are preserved.
+func (r *APIKeysResource) Rotate(ctx context.Context, id int) (*APIKey, error) {
+	out := &APIKey{}
+	if err := r.client.post(ctx, fmt.Sprintf("/api-keys/%d/rotate", id), nil, out); err != nil {
 		return nil, err
 	}
 	return out, nil

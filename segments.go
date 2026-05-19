@@ -19,14 +19,52 @@ type Segment struct {
 	CreatedAt    string `json:"createdAt"`
 }
 
+// SegmentComparator is one of the server-supported leaf comparators.
+type SegmentComparator string
+
+const (
+	SegmentEquals     SegmentComparator = "equals"
+	SegmentNotEquals  SegmentComparator = "not_equals"
+	SegmentContains   SegmentComparator = "contains"
+	SegmentStartsWith SegmentComparator = "starts_with"
+	SegmentEndsWith   SegmentComparator = "ends_with"
+)
+
+// SegmentOperator is the boolean connective on a rules tree.
+type SegmentOperator string
+
+const (
+	SegmentOperatorAnd SegmentOperator = "and"
+	SegmentOperatorOr  SegmentOperator = "or"
+)
+
+// SegmentCondition is one leaf in a segment rules tree.
+//
+// The field is `Comparator`, not `Operator` — `Operator` is reserved for
+// the boolean connective on SegmentRules.
+type SegmentCondition struct {
+	Field      string            `json:"field"`
+	Comparator SegmentComparator `json:"comparator"`
+	Value      string            `json:"value"`
+}
+
+// SegmentRules is the rule tree for a dynamic segment.
+type SegmentRules struct {
+	Operator   SegmentOperator    `json:"operator"`
+	Conditions []SegmentCondition `json:"conditions"`
+}
+
 // CreateSegmentInput is the payload for POST /segments.
 type CreateSegmentInput struct {
 	Name string `json:"name"`
+	// Omit (nil) for a manual segment, set for a dynamic segment.
+	Rules *SegmentRules `json:"rules,omitempty"`
 }
 
 // UpdateSegmentInput is the payload for PATCH /segments/:id.
 type UpdateSegmentInput struct {
-	Name string `json:"name"`
+	Name  string        `json:"name"`
+	Rules *SegmentRules `json:"rules,omitempty"`
 }
 
 // AddContactsInput is the payload for POST /segments/:id/contacts.
@@ -34,23 +72,15 @@ type AddContactsInput struct {
 	ContactIDs []string `json:"contact_ids"`
 }
 
-// SegmentRule is one condition in a segment rule preview request.
-type SegmentRule struct {
-	Field    string `json:"field"`
-	Operator string `json:"operator"`
-	Value    any    `json:"value"`
-}
-
 // SegmentPreviewInput is the payload for POST /segments/preview.
 type SegmentPreviewInput struct {
-	Rules []SegmentRule `json:"rules"`
-	Logic string        `json:"logic,omitempty"` // "and" | "or"
+	Rules SegmentRules `json:"rules"`
 }
 
 // SegmentPreviewResult is the response for segment rule preview.
+// Note: server returns count only — no sample list.
 type SegmentPreviewResult struct {
-	Count  int       `json:"count"`
-	Sample []Contact `json:"sample"`
+	Count int `json:"count"`
 }
 
 // SegmentListResponse wraps a paginated segment collection.
@@ -59,13 +89,20 @@ type SegmentListResponse struct {
 	Meta PaginationMeta `json:"meta"`
 }
 
+// segmentEnvelope unwraps the server's `{ segment: ... }` response shape
+// so the public methods can return the bare `*Segment` their signatures
+// promise.
+type segmentEnvelope struct {
+	Segment Segment `json:"segment"`
+}
+
 // Create adds a new segment.
 func (r *SegmentsResource) Create(ctx context.Context, input *CreateSegmentInput) (*Segment, error) {
-	out := &Segment{}
+	out := &segmentEnvelope{}
 	if err := r.client.post(ctx, "/segments", input, out); err != nil {
 		return nil, err
 	}
-	return out, nil
+	return &out.Segment, nil
 }
 
 // List returns all segments.
@@ -79,20 +116,20 @@ func (r *SegmentsResource) List(ctx context.Context, params *ListParams) (*Segme
 
 // Get fetches a single segment.
 func (r *SegmentsResource) Get(ctx context.Context, id string) (*Segment, error) {
-	out := &Segment{}
+	out := &segmentEnvelope{}
 	if err := r.client.get(ctx, fmt.Sprintf("/segments/%s", url.PathEscape(id)), nil, out); err != nil {
 		return nil, err
 	}
-	return out, nil
+	return &out.Segment, nil
 }
 
-// Update renames a segment.
+// Update modifies a segment.
 func (r *SegmentsResource) Update(ctx context.Context, id string, input *UpdateSegmentInput) (*Segment, error) {
-	out := &Segment{}
+	out := &segmentEnvelope{}
 	if err := r.client.patch(ctx, fmt.Sprintf("/segments/%s", url.PathEscape(id)), input, out); err != nil {
 		return nil, err
 	}
-	return out, nil
+	return &out.Segment, nil
 }
 
 // Delete removes a segment.

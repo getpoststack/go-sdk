@@ -65,13 +65,19 @@ type TemplateListResponse struct {
 	Meta PaginationMeta `json:"meta"`
 }
 
+// templateEnvelope unwraps `{ template: ... }` so the public methods can
+// return a bare `*Template`.
+type templateEnvelope struct {
+	Template Template `json:"template"`
+}
+
 // Create adds a new template.
 func (r *TemplatesResource) Create(ctx context.Context, input *CreateTemplateInput) (*Template, error) {
-	out := &Template{}
+	out := &templateEnvelope{}
 	if err := r.client.post(ctx, "/templates", input, out); err != nil {
 		return nil, err
 	}
-	return out, nil
+	return &out.Template, nil
 }
 
 // List returns all templates.
@@ -85,20 +91,20 @@ func (r *TemplatesResource) List(ctx context.Context, params *ListParams) (*Temp
 
 // Get fetches a single template.
 func (r *TemplatesResource) Get(ctx context.Context, id string) (*Template, error) {
-	out := &Template{}
+	out := &templateEnvelope{}
 	if err := r.client.get(ctx, fmt.Sprintf("/templates/%s", url.PathEscape(id)), nil, out); err != nil {
 		return nil, err
 	}
-	return out, nil
+	return &out.Template, nil
 }
 
 // Update modifies a template.
 func (r *TemplatesResource) Update(ctx context.Context, id string, input *UpdateTemplateInput) (*Template, error) {
-	out := &Template{}
+	out := &templateEnvelope{}
 	if err := r.client.patch(ctx, fmt.Sprintf("/templates/%s", url.PathEscape(id)), input, out); err != nil {
 		return nil, err
 	}
-	return out, nil
+	return &out.Template, nil
 }
 
 // Delete removes a template.
@@ -112,29 +118,29 @@ func (r *TemplatesResource) Delete(ctx context.Context, id string) (*SuccessResp
 
 // Publish marks a template as published.
 func (r *TemplatesResource) Publish(ctx context.Context, id string) (*Template, error) {
-	out := &Template{}
+	out := &templateEnvelope{}
 	if err := r.client.post(ctx, fmt.Sprintf("/templates/%s/publish", url.PathEscape(id)), nil, out); err != nil {
 		return nil, err
 	}
-	return out, nil
+	return &out.Template, nil
 }
 
 // Unpublish reverts a template to draft.
 func (r *TemplatesResource) Unpublish(ctx context.Context, id string) (*Template, error) {
-	out := &Template{}
+	out := &templateEnvelope{}
 	if err := r.client.post(ctx, fmt.Sprintf("/templates/%s/unpublish", url.PathEscape(id)), nil, out); err != nil {
 		return nil, err
 	}
-	return out, nil
+	return &out.Template, nil
 }
 
 // Duplicate creates a copy of an existing template.
 func (r *TemplatesResource) Duplicate(ctx context.Context, id string) (*Template, error) {
-	out := &Template{}
+	out := &templateEnvelope{}
 	if err := r.client.post(ctx, fmt.Sprintf("/templates/%s/duplicate", url.PathEscape(id)), nil, out); err != nil {
 		return nil, err
 	}
-	return out, nil
+	return &out.Template, nil
 }
 
 // GetPresets lists available starter-template presets.

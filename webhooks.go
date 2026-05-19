@@ -2,7 +2,12 @@ package poststack
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
 	"fmt"
+	"strings"
 )
 
 // WebhooksResource exposes /webhooks endpoints.
@@ -65,9 +70,20 @@ type WebhookDeliveryListResponse struct {
 	Meta PaginationMeta    `json:"meta"`
 }
 
-// Create registers a new webhook.
-func (r *WebhooksResource) Create(ctx context.Context, input *CreateWebhookInput) (*Webhook, error) {
-	out := &Webhook{}
+// CreateWebhookResult is the response from Webhooks.Create. SigningSecret is
+// the plaintext webhook signing secret — store it immediately, this is the
+// only time it's exposed (the server keeps an encrypted copy and on
+// subsequent reads only returns a masked prefix). Pass it to
+// WebhooksResource.Verify to validate inbound deliveries.
+type CreateWebhookResult struct {
+	Webhook       Webhook `json:"webhook"`
+	SigningSecret string  `json:"signingSecret"`
+}
+
+// Create registers a new webhook. Returns both the webhook and the
+// plaintext signing secret (only exposed here).
+func (r *WebhooksResource) Create(ctx context.Context, input *CreateWebhookInput) (*CreateWebhookResult, error) {
+	out := &CreateWebhookResult{}
 	if err := r.client.post(ctx, "/webhooks", input, out); err != nil {
 		return nil, err
 	}
@@ -76,11 +92,13 @@ func (r *WebhooksResource) Create(ctx context.Context, input *CreateWebhookInput
 
 // Get fetches a single webhook.
 func (r *WebhooksResource) Get(ctx context.Context, id int) (*Webhook, error) {
-	out := &Webhook{}
+	out := &struct {
+		Webhook Webhook `json:"webhook"`
+	}{}
 	if err := r.client.get(ctx, fmt.Sprintf("/webhooks/%d", id), nil, out); err != nil {
 		return nil, err
 	}
-	return out, nil
+	return &out.Webhook, nil
 }
 
 // List returns all registered webhooks.
@@ -94,11 +112,13 @@ func (r *WebhooksResource) List(ctx context.Context, params *ListParams) (*Webho
 
 // Update modifies a webhook.
 func (r *WebhooksResource) Update(ctx context.Context, id int, input *UpdateWebhookInput) (*Webhook, error) {
-	out := &Webhook{}
+	out := &struct {
+		Webhook Webhook `json:"webhook"`
+	}{}
 	if err := r.client.patch(ctx, fmt.Sprintf("/webhooks/%d", id), input, out); err != nil {
 		return nil, err
 	}
-	return out, nil
+	return &out.Webhook, nil
 }
 
 // Delete removes a webhook.
@@ -135,4 +155,40 @@ func (r *WebhooksResource) Replay(ctx context.Context, id, deliveryID int) (*Suc
 		return nil, err
 	}
 	return out, nil
+}
+
+// Verify validates an inbound webhook against the X-PostStack-Signature
+// header.
+//
+// Header format is `sha256=<hex-hmac>`. The HMAC is SHA-256 of the raw
+// JSON request body keyed by the webhook's plaintext signing secret. Pass
+// `payload` exactly as received — re-marshaling will change byte-for-byte
+// content and the signature will not match.
+//
+// Returns false on any shape mismatch (missing/malformed header, wrong
+// length, mismatched HMAC) so callers can `http.Error(w, "", 401)` on the
+// bare boolean. Uses subtle.ConstantTimeCompare for the byte comparison.
+func (r *WebhooksResource) Verify(payload []byte, signatureHeader string, secret string) bool {
+	return verifyWebhookSignature(payload, signatureHeader, secret)
+}
+
+// verifyWebhookSignature is the package-level implementation so the helper
+// is also reachable without holding a *WebhooksResource (handy in tests
+// and middleware that don't construct a full Client).
+func verifyWebhookSignature(payload []byte, signatureHeader string, secret string) bool {
+	const prefix = "sha256="
+	if !strings.HasPrefix(signatureHeader, prefix) {
+		return false
+	}
+	providedHex := strings.ToLower(strings.TrimSpace(signatureHeader[len(prefix):]))
+	provided, err := hex.DecodeString(providedHex)
+	if err != nil {
+		return false
+	}
+
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write(payload)
+	expected := mac.Sum(nil)
+
+	return subtle.ConstantTimeCompare(expected, provided) == 1
 }

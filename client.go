@@ -8,15 +8,17 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	mrand "math/rand"
+	mrand "math/rand/v2"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
 )
 
-// SDKVersion is embedded in the default User-Agent.
-const SDKVersion = "0.2.0"
+// SDKVersion is embedded in the default User-Agent. Keep in sync with the
+// other PostStack SDKs (TS, Python) — same minor across the matrix simplifies
+// release notes and `User-Agent`-based attribution in server logs.
+const SDKVersion = "0.3.0"
 
 const (
 	defaultBaseURL    = "https://api.poststack.dev"
@@ -124,7 +126,7 @@ func retryDelay(attempt int) time.Duration {
 		attempt = 20
 	}
 	maxDelay := baseRetryDelay * (1 << uint(attempt))
-	return time.Duration(mrand.Int63n(int64(maxDelay)))
+	return time.Duration(mrand.Int64N(int64(maxDelay)))
 }
 
 // doRequest performs an HTTP request against the API and decodes the JSON

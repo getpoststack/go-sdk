@@ -103,13 +103,20 @@ type ContactListResponse struct {
 	Meta PaginationMeta `json:"meta"`
 }
 
+// contactEnvelope unwraps `{ contact: ... }` so the public methods can
+// return a bare `*Contact`. The server has always sent the wrapper; the
+// previous direct-decode left every Contact field zero-valued.
+type contactEnvelope struct {
+	Contact Contact `json:"contact"`
+}
+
 // Create adds a new contact.
 func (r *ContactsResource) Create(ctx context.Context, input *CreateContactInput) (*Contact, error) {
-	out := &Contact{}
+	out := &contactEnvelope{}
 	if err := r.client.post(ctx, "/contacts", input, out); err != nil {
 		return nil, err
 	}
-	return out, nil
+	return &out.Contact, nil
 }
 
 // List returns contacts matching the supplied filters.
@@ -123,20 +130,29 @@ func (r *ContactsResource) List(ctx context.Context, params *ListContactsParams)
 
 // Get fetches a single contact by id.
 func (r *ContactsResource) Get(ctx context.Context, id string) (*Contact, error) {
-	out := &Contact{}
+	out := &contactEnvelope{}
 	if err := r.client.get(ctx, fmt.Sprintf("/contacts/%s", url.PathEscape(id)), nil, out); err != nil {
 		return nil, err
 	}
-	return out, nil
+	return &out.Contact, nil
+}
+
+// GetByEmail fetches a contact by its email address.
+func (r *ContactsResource) GetByEmail(ctx context.Context, email string) (*Contact, error) {
+	out := &contactEnvelope{}
+	if err := r.client.get(ctx, fmt.Sprintf("/contacts/by-email/%s", url.PathEscape(email)), nil, out); err != nil {
+		return nil, err
+	}
+	return &out.Contact, nil
 }
 
 // Update modifies a contact.
 func (r *ContactsResource) Update(ctx context.Context, id string, input *UpdateContactInput) (*Contact, error) {
-	out := &Contact{}
+	out := &contactEnvelope{}
 	if err := r.client.patch(ctx, fmt.Sprintf("/contacts/%s", url.PathEscape(id)), input, out); err != nil {
 		return nil, err
 	}
-	return out, nil
+	return &out.Contact, nil
 }
 
 // Delete removes a contact.
@@ -150,11 +166,11 @@ func (r *ContactsResource) Delete(ctx context.Context, id string) (*SuccessRespo
 
 // Unsubscribe flags a contact as unsubscribed.
 func (r *ContactsResource) Unsubscribe(ctx context.Context, id string) (*Contact, error) {
-	out := &Contact{}
+	out := &contactEnvelope{}
 	if err := r.client.post(ctx, fmt.Sprintf("/contacts/%s/unsubscribe", url.PathEscape(id)), nil, out); err != nil {
 		return nil, err
 	}
-	return out, nil
+	return &out.Contact, nil
 }
 
 // Import bulk-creates contacts.
