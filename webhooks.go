@@ -139,6 +139,16 @@ func (r *WebhooksResource) Test(ctx context.Context, id int) (*SuccessResponse, 
 	return out, nil
 }
 
+// RotateSecret generates a new signing secret for a webhook. The plaintext
+// secret is returned only here (SigningSecret) — store it immediately.
+func (r *WebhooksResource) RotateSecret(ctx context.Context, id int) (*CreateWebhookResult, error) {
+	out := &CreateWebhookResult{}
+	if err := r.client.post(ctx, fmt.Sprintf("/webhooks/%d/rotate-secret", id), nil, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // GetDeliveries lists delivery attempts for a webhook.
 func (r *WebhooksResource) GetDeliveries(ctx context.Context, id int, params *ListParams) (*WebhookDeliveryListResponse, error) {
 	out := &WebhookDeliveryListResponse{}
@@ -160,13 +170,17 @@ func (r *WebhooksResource) Replay(ctx context.Context, id, deliveryID int) (*Suc
 // Verify validates an inbound webhook against the X-PostStack-Signature
 // header.
 //
-// Header format is `sha256=<hex-hmac>`. The HMAC is SHA-256 of the raw
-// JSON request body keyed by the webhook's plaintext signing secret. Pass
-// `payload` exactly as received — re-marshaling will change byte-for-byte
-// content and the signature will not match.
+// The header is a comma-separated list of `sha256=<hex-hmac>` signatures —
+// normally one, but two during a signing-secret rotation grace window (the new
+// and old secret). Verification passes if your secret matches any of them, so a
+// delivery stays verifiable whether you are still on the old secret or already
+// rotated to the new one. The HMAC is SHA-256 of the raw JSON request body
+// keyed by the webhook's plaintext signing secret. Pass `payload` exactly as
+// received — re-marshaling will change byte-for-byte content and the signature
+// will not match.
 //
-// Returns false on any shape mismatch (missing/malformed header, wrong
-// length, mismatched HMAC) so callers can `http.Error(w, "", 401)` on the
+// Returns false on any shape mismatch (missing/malformed header, no usable
+// signature, mismatched HMAC) so callers can `http.Error(w, "", 401)` on the
 // bare boolean. Uses subtle.ConstantTimeCompare for the byte comparison.
 func (r *WebhooksResource) Verify(payload []byte, signatureHeader string, secret string) bool {
 	return verifyWebhookSignature(payload, signatureHeader, secret)
@@ -176,13 +190,8 @@ func (r *WebhooksResource) Verify(payload []byte, signatureHeader string, secret
 // is also reachable without holding a *WebhooksResource (handy in tests
 // and middleware that don't construct a full Client).
 func verifyWebhookSignature(payload []byte, signatureHeader string, secret string) bool {
-	const prefix = "sha256="
-	if !strings.HasPrefix(signatureHeader, prefix) {
-		return false
-	}
-	providedHex := strings.ToLower(strings.TrimSpace(signatureHeader[len(prefix):]))
-	provided, err := hex.DecodeString(providedHex)
-	if err != nil {
+	provided := parseSignatureMACs(signatureHeader)
+	if len(provided) == 0 {
 		return false
 	}
 
@@ -190,5 +199,40 @@ func verifyWebhookSignature(payload []byte, signatureHeader string, secret strin
 	mac.Write(payload)
 	expected := mac.Sum(nil)
 
-	return subtle.ConstantTimeCompare(expected, provided) == 1
+	// Any match passes (a rotation grace window dual-signs). Evaluate every
+	// candidate with no early-out; subtle.ConstantTimeCompare is constant-time.
+	matched := false
+	for _, p := range provided {
+		if subtle.ConstantTimeCompare(expected, p) == 1 {
+			matched = true
+		}
+	}
+	return matched
+}
+
+// parseSignatureMACs parses an X-PostStack-Signature value into its decoded
+// SHA-256 HMAC bytes. The header is a comma-separated list of `<scheme>=<hex>`
+// elements: today one (`sha256=<hex>`); during a signing-secret rotation grace
+// window both the new and old secret's signatures. Non-`sha256` schemes are
+// ignored (algorithm agility); malformed / odd-length / non-hex elements are
+// dropped (hex.DecodeString rejects them).
+func parseSignatureMACs(signatureHeader string) [][]byte {
+	const prefix = "sha256="
+	var out [][]byte
+	for _, element := range strings.Split(signatureHeader, ",") {
+		part := strings.TrimSpace(element)
+		if !strings.HasPrefix(part, prefix) {
+			continue
+		}
+		hexValue := strings.ToLower(strings.TrimSpace(part[len(prefix):]))
+		if hexValue == "" {
+			continue
+		}
+		decoded, err := hex.DecodeString(hexValue)
+		if err != nil {
+			continue
+		}
+		out = append(out, decoded)
+	}
+	return out
 }

@@ -3,6 +3,7 @@ package poststack
 import (
 	"context"
 	"fmt"
+	"net/url"
 )
 
 // MailboxesResource exposes /mailboxes endpoints.
@@ -21,7 +22,10 @@ const (
 
 // Mailbox is an IMAP/SMTP mailbox record.
 type Mailbox struct {
-	ID             int           `json:"id"`
+	ID int `json:"id"`
+	// PublicID is the stable identifier (`mb_…`) — pass it to
+	// Get/Update/Delete/ChangePassword.
+	PublicID       string        `json:"publicId"`
 	TeamID         int           `json:"teamId"`
 	DomainID       int           `json:"domainId"`
 	EmailAddress   string        `json:"emailAddress"`
@@ -114,38 +118,38 @@ func (r *MailboxesResource) List(ctx context.Context, params *ListParams) (*Mail
 	return out, nil
 }
 
-// Get fetches a single mailbox.
-func (r *MailboxesResource) Get(ctx context.Context, id int) (*MailboxResponse, error) {
+// Get fetches a single mailbox by its publicId (e.g. "mb_...").
+func (r *MailboxesResource) Get(ctx context.Context, id string) (*MailboxResponse, error) {
 	out := &MailboxResponse{}
-	if err := r.client.get(ctx, fmt.Sprintf("/mailboxes/%d", id), nil, out); err != nil {
+	if err := r.client.get(ctx, fmt.Sprintf("/mailboxes/%s", url.PathEscape(id)), nil, out); err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-// Update modifies a mailbox.
-func (r *MailboxesResource) Update(ctx context.Context, id int, input *UpdateMailboxInput) (*MailboxResponse, error) {
+// Update modifies a mailbox by its publicId.
+func (r *MailboxesResource) Update(ctx context.Context, id string, input *UpdateMailboxInput) (*MailboxResponse, error) {
 	out := &MailboxResponse{}
-	if err := r.client.patch(ctx, fmt.Sprintf("/mailboxes/%d", id), input, out); err != nil {
+	if err := r.client.patch(ctx, fmt.Sprintf("/mailboxes/%s", url.PathEscape(id)), input, out); err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-// Delete removes a mailbox.
-func (r *MailboxesResource) Delete(ctx context.Context, id int) (*SuccessResponse, error) {
+// Delete removes a mailbox by its publicId.
+func (r *MailboxesResource) Delete(ctx context.Context, id string) (*SuccessResponse, error) {
 	out := &SuccessResponse{}
-	if err := r.client.delete(ctx, fmt.Sprintf("/mailboxes/%d", id), out); err != nil {
+	if err := r.client.delete(ctx, fmt.Sprintf("/mailboxes/%s", url.PathEscape(id)), out); err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-// ChangePassword rotates the mailbox password.
-func (r *MailboxesResource) ChangePassword(ctx context.Context, id int, password string) (*SuccessResponse, error) {
+// ChangePassword rotates the mailbox password (mailbox addressed by publicId).
+func (r *MailboxesResource) ChangePassword(ctx context.Context, id string, password string) (*SuccessResponse, error) {
 	body := map[string]string{"password": password}
 	out := &SuccessResponse{}
-	if err := r.client.post(ctx, fmt.Sprintf("/mailboxes/%d/password", id), body, out); err != nil {
+	if err := r.client.post(ctx, fmt.Sprintf("/mailboxes/%s/password", url.PathEscape(id)), body, out); err != nil {
 		return nil, err
 	}
 	return out, nil

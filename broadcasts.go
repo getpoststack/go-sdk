@@ -162,6 +162,37 @@ func (r *BroadcastsResource) Cancel(ctx context.Context, id string) (*SuccessRes
 	return out, nil
 }
 
+// ResendBroadcastInput is the payload for POST /broadcasts/:id/resend. Both
+// fields are optional; target defaults to "non_openers" server-side.
+type ResendBroadcastInput struct {
+	Target  string `json:"target,omitempty"` // "non_openers" | "non_clickers"
+	Subject string `json:"subject,omitempty"`
+}
+
+// BroadcastResendResult is the response from Broadcasts.Resend.
+type BroadcastResendResult struct {
+	Broadcast struct {
+		ID      string `json:"id"`
+		Subject string `json:"subject"`
+		Status  string `json:"status"`
+	} `json:"broadcast"`
+	Segment struct {
+		ID   string `json:"id"`
+		Name string `json:"name"`
+	} `json:"segment"`
+	RecipientCount int `json:"recipientCount"`
+}
+
+// Resend re-sends a broadcast to non-openers/non-clickers. input may be nil to
+// use server defaults (target = "non_openers", original subject).
+func (r *BroadcastsResource) Resend(ctx context.Context, id string, input *ResendBroadcastInput) (*BroadcastResendResult, error) {
+	out := &BroadcastResendResult{}
+	if err := r.client.post(ctx, fmt.Sprintf("/broadcasts/%s/resend", url.PathEscape(id)), input, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // SendTest delivers a single test send of the broadcast.
 func (r *BroadcastsResource) SendTest(ctx context.Context, id string, input *TestBroadcastInput) (*SuccessResponse, error) {
 	out := &SuccessResponse{}

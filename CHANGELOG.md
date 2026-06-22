@@ -1,5 +1,44 @@
 # go-sdk (PostStack Go SDK)
 
+## 0.5.0
+
+### Added
+
+- `WebhooksResource.Verify` now accepts a **comma-separated list of signatures**
+  in `X-PostStack-Signature` and passes if your secret matches **any** of them.
+  Fully backward-compatible — a single `sha256=<hex>` behaves exactly as before.
+  This is the consumer-side prerequisite for server-side signing-secret rotation
+  with a grace window (dual-signing with the new + old secret). Non-`sha256`
+  schemes are ignored. See `WEBHOOK-MULTISIG-DESIGN-2026-06-22.md`. (Tag `v0.5.0`.)
+
+## 0.4.0
+
+### Breaking
+
+- **Workflow step API removed.** `AddStep`/`RemoveStep`/`UpdateStep` and the
+  `WorkflowStep`/`AddWorkflowStepInput`/`UpdateWorkflowStepInput` types are
+  gone, along with `Workflow.Steps`. The `/workflows/:id/steps` endpoints were
+  dropped server-side by migration 0102 and always 404'd. Use the graph API
+  instead: `GetGraph`, `PutGraph`, `ValidateGraph` (plus new `Update`).
+- **publicId addressing.** `Mailboxes.Get/Update/Delete/ChangePassword` and
+  `SubscriptionTopics.Delete/GetContactSubscriptions/Subscribe/Unsubscribe`
+  now take `string` publicIds (e.g. `mb_…`, `top_…`, `con_…`) instead of `int`.
+  The integer paths always 404'd. `Subscribe` sends `topic_id` as a string.
+- **`TriggerWorkflowInput.ContactID` is now `string`** (contact publicId), not
+  `int`.
+
+### Added
+
+- `Workflows.GetGraph` / `PutGraph` / `ValidateGraph` / `Update`, with the
+  `WorkflowNode`/`WorkflowEdge`/`WorkflowGraph`/`PutWorkflowGraphInput`/
+  `WorkflowGraphValidation` types and a `put` HTTP verb on the client.
+- `Broadcasts.Resend` (resend to non-openers/non-clickers) and
+  `Webhooks.RotateSecret`.
+- `Mailbox.PublicID` and `SubscriptionTopic.PublicID` response fields.
+- `InboundEmails` resource (List/Get/ListAttachments/DownloadAttachment/
+  DraftReply/Reply/Forward) — parity with the TS/Python SDKs. The client now
+  fills a `*[]byte` `out` with the raw body so attachment downloads work.
+
 ## 0.3.0
 
 ### Breaking

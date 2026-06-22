@@ -128,10 +128,10 @@ type DmarcDailyStat struct {
 
 // DmarcStats aggregates DMARC counts over a time window.
 type DmarcStats struct {
-	TotalMessages   int              `json:"totalMessages"`
-	PassRate        float64          `json:"passRate"`
-	FailedMessages  int              `json:"failedMessages"`
-	DailyStats      []DmarcDailyStat `json:"dailyStats"`
+	TotalMessages  int              `json:"totalMessages"`
+	PassRate       float64          `json:"passRate"`
+	FailedMessages int              `json:"failedMessages"`
+	DailyStats     []DmarcDailyStat `json:"dailyStats"`
 }
 
 // DmarcSource summarizes DMARC results per sending source IP.

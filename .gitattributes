@@ -1,0 +1,7 @@
+# Standalone public repo (github.com/getpoststack/go-sdk) does not inherit the
+# monorepo root .gitattributes. Enforce LF here so external clones and CI stay
+# gofmt-clean regardless of the contributor's core.autocrlf setting.
+* text=auto eol=lf
+*.go text eol=lf
+go.mod text eol=lf
+go.sum text eol=lf

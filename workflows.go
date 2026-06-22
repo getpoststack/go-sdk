@@ -29,24 +29,6 @@ const (
 	WorkflowTriggerManual            WorkflowTriggerType = "manual"
 )
 
-// WorkflowStepType enumerates supported automation steps.
-type WorkflowStepType string
-
-const (
-	WorkflowStepSendEmail WorkflowStepType = "send_email"
-	WorkflowStepWait      WorkflowStepType = "wait"
-	WorkflowStepCondition WorkflowStepType = "condition"
-)
-
-// WorkflowStep is a single node in a workflow.
-type WorkflowStep struct {
-	ID        int              `json:"id"`
-	StepType  WorkflowStepType `json:"stepType"`
-	Position  int              `json:"position"`
-	Config    map[string]any   `json:"config"`
-	CreatedAt string           `json:"createdAt"`
-}
-
 // Workflow is an automation graph.
 type Workflow struct {
 	ID            int                 `json:"id"`
@@ -55,9 +37,73 @@ type Workflow struct {
 	TriggerType   WorkflowTriggerType `json:"triggerType"`
 	TriggerConfig map[string]any      `json:"triggerConfig,omitempty"`
 	Status        WorkflowStatus      `json:"status"`
-	Steps         []WorkflowStep      `json:"steps,omitempty"`
 	CreatedAt     string              `json:"createdAt"`
 	UpdatedAt     string              `json:"updatedAt"`
+}
+
+// ── Graph (v2 visual builder) ──────────────────────────────────
+//
+// Workflows are authored as a graph of nodes + edges. The old step-based
+// endpoints (/workflows/:id/steps) were removed server-side by migration 0102;
+// use GetGraph/PutGraph/ValidateGraph instead.
+
+// WorkflowNodeType enumerates the kinds of nodes a graph can contain.
+type WorkflowNodeType string
+
+const (
+	WorkflowNodeTrigger   WorkflowNodeType = "trigger"
+	WorkflowNodeSendEmail WorkflowNodeType = "send_email"
+	WorkflowNodeWait      WorkflowNodeType = "wait"
+	WorkflowNodeCondition WorkflowNodeType = "condition"
+	WorkflowNodeWebhook   WorkflowNodeType = "webhook"
+)
+
+// WorkflowEdgeBranch labels a conditional edge ("match"/"no_match"); nil for
+// unconditional edges.
+type WorkflowEdgeBranch string
+
+const (
+	WorkflowEdgeMatch   WorkflowEdgeBranch = "match"
+	WorkflowEdgeNoMatch WorkflowEdgeBranch = "no_match"
+)
+
+// WorkflowNode is a single node on the canvas, keyed by PublicID.
+type WorkflowNode struct {
+	PublicID string           `json:"public_id"`
+	Type     WorkflowNodeType `json:"type"`
+	Config   map[string]any   `json:"config"`
+	CanvasX  int              `json:"canvas_x"`
+	CanvasY  int              `json:"canvas_y"`
+}
+
+// WorkflowEdge connects two nodes by their public ids.
+type WorkflowEdge struct {
+	FromPublicID string              `json:"from_public_id"`
+	ToPublicID   string              `json:"to_public_id"`
+	Branch       *WorkflowEdgeBranch `json:"branch"`
+}
+
+// WorkflowGraph is a workflow's nodes + edges.
+type WorkflowGraph struct {
+	Nodes []WorkflowNode `json:"nodes"`
+	Edges []WorkflowEdge `json:"edges"`
+}
+
+// PutWorkflowGraphInput is the payload for PUT /workflows/:id/graph.
+type PutWorkflowGraphInput struct {
+	Nodes []WorkflowNode `json:"nodes"`
+	Edges []WorkflowEdge `json:"edges"`
+}
+
+// WorkflowGraphResponse wraps a graph result ({ "graph": {...} }).
+type WorkflowGraphResponse struct {
+	Graph WorkflowGraph `json:"graph"`
+}
+
+// WorkflowGraphValidation is the result of POST /workflows/:id/validate.
+type WorkflowGraphValidation struct {
+	Valid  bool     `json:"valid"`
+	Errors []string `json:"errors,omitempty"`
 }
 
 // CreateWorkflowInput is the payload for POST /workflows.
@@ -67,21 +113,17 @@ type CreateWorkflowInput struct {
 	TriggerConfig map[string]any      `json:"trigger_config,omitempty"`
 }
 
-// AddWorkflowStepInput is the payload for POST /workflows/:id/steps.
-type AddWorkflowStepInput struct {
-	StepType WorkflowStepType `json:"step_type"`
-	Config   map[string]any   `json:"config"`
-	Position int              `json:"position"`
-}
-
-// UpdateWorkflowStepInput is the payload for PATCH /workflows/:id/steps/:sid.
-type UpdateWorkflowStepInput struct {
-	Config map[string]any `json:"config"`
+// UpdateWorkflowInput is the payload for PATCH /workflows/:id.
+type UpdateWorkflowInput struct {
+	Name          string         `json:"name,omitempty"`
+	TriggerConfig map[string]any `json:"trigger_config,omitempty"`
 }
 
 // TriggerWorkflowInput is the payload for POST /workflows/:id/trigger.
 type TriggerWorkflowInput struct {
-	ContactID int `json:"contact_id"`
+	// ContactID is the contact publicId (e.g. "con_..."), resolved team-scoped
+	// server-side.
+	ContactID string `json:"contact_id"`
 }
 
 // WorkflowResponse wraps a single-workflow API result.
@@ -112,10 +154,19 @@ func (r *WorkflowsResource) Create(ctx context.Context, input *CreateWorkflowInp
 	return out, nil
 }
 
-// Get fetches a workflow with its steps.
+// Get fetches a workflow.
 func (r *WorkflowsResource) Get(ctx context.Context, id string) (*WorkflowResponse, error) {
 	out := &WorkflowResponse{}
 	if err := r.client.get(ctx, fmt.Sprintf("/workflows/%s", url.PathEscape(id)), nil, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// Update modifies a workflow's name and/or trigger config.
+func (r *WorkflowsResource) Update(ctx context.Context, id string, input *UpdateWorkflowInput) (*WorkflowResponse, error) {
+	out := &WorkflowResponse{}
+	if err := r.client.patch(ctx, fmt.Sprintf("/workflows/%s", url.PathEscape(id)), input, out); err != nil {
 		return nil, err
 	}
 	return out, nil
@@ -130,28 +181,28 @@ func (r *WorkflowsResource) Delete(ctx context.Context, id string) (*SuccessResp
 	return out, nil
 }
 
-// AddStep appends a step to a workflow.
-func (r *WorkflowsResource) AddStep(ctx context.Context, id string, input *AddWorkflowStepInput) (*WorkflowStep, error) {
-	out := &WorkflowStep{}
-	if err := r.client.post(ctx, fmt.Sprintf("/workflows/%s/steps", url.PathEscape(id)), input, out); err != nil {
+// GetGraph fetches a workflow's graph (nodes + edges) for the visual builder.
+func (r *WorkflowsResource) GetGraph(ctx context.Context, id string) (*WorkflowGraphResponse, error) {
+	out := &WorkflowGraphResponse{}
+	if err := r.client.get(ctx, fmt.Sprintf("/workflows/%s/graph", url.PathEscape(id)), nil, out); err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-// RemoveStep deletes a workflow step.
-func (r *WorkflowsResource) RemoveStep(ctx context.Context, id string, stepID int) (*SuccessResponse, error) {
-	out := &SuccessResponse{}
-	if err := r.client.delete(ctx, fmt.Sprintf("/workflows/%s/steps/%d", url.PathEscape(id), stepID), out); err != nil {
+// PutGraph atomically replaces a workflow's graph.
+func (r *WorkflowsResource) PutGraph(ctx context.Context, id string, input *PutWorkflowGraphInput) (*WorkflowGraphResponse, error) {
+	out := &WorkflowGraphResponse{}
+	if err := r.client.put(ctx, fmt.Sprintf("/workflows/%s/graph", url.PathEscape(id)), input, out); err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-// UpdateStep modifies the config of a workflow step.
-func (r *WorkflowsResource) UpdateStep(ctx context.Context, id string, stepID int, input *UpdateWorkflowStepInput) (*WorkflowStep, error) {
-	out := &WorkflowStep{}
-	if err := r.client.patch(ctx, fmt.Sprintf("/workflows/%s/steps/%d", url.PathEscape(id), stepID), input, out); err != nil {
+// ValidateGraph validates a workflow's stored graph without saving.
+func (r *WorkflowsResource) ValidateGraph(ctx context.Context, id string) (*WorkflowGraphValidation, error) {
+	out := &WorkflowGraphValidation{}
+	if err := r.client.post(ctx, fmt.Sprintf("/workflows/%s/validate", url.PathEscape(id)), nil, out); err != nil {
 		return nil, err
 	}
 	return out, nil

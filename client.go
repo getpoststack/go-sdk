@@ -15,10 +15,11 @@ import (
 	"time"
 )
 
-// SDKVersion is embedded in the default User-Agent. Keep in sync with the
-// other PostStack SDKs (TS, Python) — same minor across the matrix simplifies
-// release notes and `User-Agent`-based attribution in server logs.
-const SDKVersion = "0.3.0"
+// SDKVersion is embedded in the default User-Agent. The SDKs version
+// independently (TS, Python, and Go each have their own release cadence); this
+// constant is bumped on Go-SDK releases and surfaces in `User-Agent`-based
+// attribution in server logs.
+const SDKVersion = "0.5.0"
 
 const (
 	defaultBaseURL    = "https://api.poststack.dev"
@@ -46,21 +47,22 @@ type Client struct {
 	maxRetries int
 
 	// Resources
-	Emails              *EmailsResource
-	Domains             *DomainsResource
-	Contacts            *ContactsResource
-	ContactProperties   *ContactPropertiesResource
-	Segments            *SegmentsResource
-	Templates           *TemplatesResource
-	Webhooks            *WebhooksResource
-	Broadcasts          *BroadcastsResource
-	Suppressions        *SuppressionsResource
-	APIKeys             *APIKeysResource
-	Mailboxes           *MailboxesResource
-	SubscriptionTopics  *SubscriptionTopicsResource
-	Workflows           *WorkflowsResource
-	SignupForms         *SignupFormsResource
-	EmailValidations    *EmailValidationsResource
+	Emails             *EmailsResource
+	Domains            *DomainsResource
+	Contacts           *ContactsResource
+	ContactProperties  *ContactPropertiesResource
+	Segments           *SegmentsResource
+	Templates          *TemplatesResource
+	Webhooks           *WebhooksResource
+	Broadcasts         *BroadcastsResource
+	Suppressions       *SuppressionsResource
+	APIKeys            *APIKeysResource
+	Mailboxes          *MailboxesResource
+	InboundEmails      *InboundEmailsResource
+	SubscriptionTopics *SubscriptionTopicsResource
+	Workflows          *WorkflowsResource
+	SignupForms        *SignupFormsResource
+	EmailValidations   *EmailValidationsResource
 }
 
 // NewClient constructs a *Client with the supplied API key and options.
@@ -228,6 +230,13 @@ func (c *Client) doRequest(
 			return nil
 		}
 
+		// Allow the caller to receive raw bytes (e.g. inbound attachment
+		// downloads) by passing a *[]byte, regardless of content type.
+		if bp, ok := out.(*[]byte); ok {
+			*bp = respBody
+			return nil
+		}
+
 		// Some endpoints (e.g. /contacts/export) return CSV/text, not JSON.
 		ct := resp.Header.Get("Content-Type")
 		if !strings.Contains(ct, "application/json") {
@@ -298,6 +307,10 @@ func (c *Client) post(ctx context.Context, path string, body any, out any) error
 
 func (c *Client) patch(ctx context.Context, path string, body any, out any) error {
 	return c.doRequest(ctx, http.MethodPatch, path, nil, body, out)
+}
+
+func (c *Client) put(ctx context.Context, path string, body any, out any) error {
+	return c.doRequest(ctx, http.MethodPut, path, nil, body, out)
 }
 
 func (c *Client) delete(ctx context.Context, path string, out any) error {

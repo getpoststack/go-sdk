@@ -14,6 +14,7 @@ func (c *Client) attachResources() {
 	c.Suppressions = &SuppressionsResource{client: c}
 	c.APIKeys = &APIKeysResource{client: c}
 	c.Mailboxes = &MailboxesResource{client: c}
+	c.InboundEmails = &InboundEmailsResource{client: c}
 	c.SubscriptionTopics = &SubscriptionTopicsResource{client: c}
 	c.Workflows = &WorkflowsResource{client: c}
 	c.SignupForms = &SignupFormsResource{client: c}

@@ -3,6 +3,7 @@ package poststack
 import (
 	"context"
 	"fmt"
+	"net/url"
 )
 
 // SubscriptionTopicsResource exposes /subscription-topics endpoints.
@@ -12,7 +13,10 @@ type SubscriptionTopicsResource struct {
 
 // SubscriptionTopic is a user-facing subscription category.
 type SubscriptionTopic struct {
-	ID          int     `json:"id"`
+	ID int `json:"id"`
+	// PublicID is the stable identifier (`top_…`) — pass it to
+	// Delete/Subscribe/Unsubscribe.
+	PublicID    string  `json:"publicId"`
 	Name        string  `json:"name"`
 	Description *string `json:"description,omitempty"`
 	CreatedAt   string  `json:"createdAt"`
@@ -64,38 +68,39 @@ func (r *SubscriptionTopicsResource) Create(ctx context.Context, input *CreateSu
 	return out, nil
 }
 
-// Delete removes a topic.
-func (r *SubscriptionTopicsResource) Delete(ctx context.Context, id int) (*SuccessResponse, error) {
+// Delete removes a topic by its publicId (e.g. "top_...").
+func (r *SubscriptionTopicsResource) Delete(ctx context.Context, id string) (*SuccessResponse, error) {
 	out := &SuccessResponse{}
-	if err := r.client.delete(ctx, fmt.Sprintf("/subscription-topics/%d", id), out); err != nil {
+	if err := r.client.delete(ctx, fmt.Sprintf("/subscription-topics/%s", url.PathEscape(id)), out); err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-// GetContactSubscriptions lists the topics a contact is subscribed to.
-func (r *SubscriptionTopicsResource) GetContactSubscriptions(ctx context.Context, contactID int) (*ContactSubscriptionsResponse, error) {
+// GetContactSubscriptions lists the topics a contact (by publicId) is
+// subscribed to.
+func (r *SubscriptionTopicsResource) GetContactSubscriptions(ctx context.Context, contactID string) (*ContactSubscriptionsResponse, error) {
 	out := &ContactSubscriptionsResponse{}
-	if err := r.client.get(ctx, fmt.Sprintf("/subscription-topics/contacts/%d/subscriptions", contactID), nil, out); err != nil {
+	if err := r.client.get(ctx, fmt.Sprintf("/subscription-topics/contacts/%s/subscriptions", url.PathEscape(contactID)), nil, out); err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-// Subscribe subscribes a contact to a topic.
-func (r *SubscriptionTopicsResource) Subscribe(ctx context.Context, contactID, topicID int) (*ContactSubscription, error) {
-	body := map[string]int{"topic_id": topicID}
+// Subscribe subscribes a contact to a topic (both addressed by publicId).
+func (r *SubscriptionTopicsResource) Subscribe(ctx context.Context, contactID, topicID string) (*ContactSubscription, error) {
+	body := map[string]string{"topic_id": topicID}
 	out := &ContactSubscription{}
-	if err := r.client.post(ctx, fmt.Sprintf("/subscription-topics/contacts/%d/subscriptions", contactID), body, out); err != nil {
+	if err := r.client.post(ctx, fmt.Sprintf("/subscription-topics/contacts/%s/subscriptions", url.PathEscape(contactID)), body, out); err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-// Unsubscribe removes a (contact, topic) subscription.
-func (r *SubscriptionTopicsResource) Unsubscribe(ctx context.Context, contactID, topicID int) (*SuccessResponse, error) {
+// Unsubscribe removes a (contact, topic) subscription (both by publicId).
+func (r *SubscriptionTopicsResource) Unsubscribe(ctx context.Context, contactID, topicID string) (*SuccessResponse, error) {
 	out := &SuccessResponse{}
-	if err := r.client.delete(ctx, fmt.Sprintf("/subscription-topics/contacts/%d/subscriptions/%d", contactID, topicID), out); err != nil {
+	if err := r.client.delete(ctx, fmt.Sprintf("/subscription-topics/contacts/%s/subscriptions/%s", url.PathEscape(contactID), url.PathEscape(topicID)), out); err != nil {
 		return nil, err
 	}
 	return out, nil

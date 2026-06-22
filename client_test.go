@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -186,6 +187,7 @@ func TestResourceWiring(t *testing.T) {
 		"Suppressions":       c.Suppressions,
 		"APIKeys":            c.APIKeys,
 		"Mailboxes":          c.Mailboxes,
+		"InboundEmails":      c.InboundEmails,
 		"SubscriptionTopics": c.SubscriptionTopics,
 		"Workflows":          c.Workflows,
 		"SignupForms":        c.SignupForms,
@@ -196,8 +198,19 @@ func TestResourceWiring(t *testing.T) {
 			t.Errorf("resource %s is nil", name)
 		}
 	}
-	if len(cases) != 15 {
-		t.Errorf("expected 15 resources, got %d", len(cases))
+	// Every *Resource field on Client must be covered by `cases` above, so a
+	// newly added resource can't silently skip the nil check. Derived via
+	// reflection instead of a hardcoded count (which went stale when resources
+	// were added past 15).
+	ct := reflect.TypeOf(c).Elem()
+	for i := 0; i < ct.NumField(); i++ {
+		f := ct.Field(i)
+		if !strings.HasSuffix(f.Type.String(), "Resource") {
+			continue
+		}
+		if _, ok := cases[f.Name]; !ok {
+			t.Errorf("resource field %q is not covered by TestResourceWiring", f.Name)
+		}
 	}
 }
 

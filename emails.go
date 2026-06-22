@@ -56,21 +56,21 @@ type SendEmailTracking struct {
 
 // SendEmailInput is the payload for POST /emails.
 type SendEmailInput struct {
-	From           string             `json:"from"`
-	To             []string           `json:"to"`
-	Cc             []string           `json:"cc,omitempty"`
-	Bcc            []string           `json:"bcc,omitempty"`
-	ReplyTo        string             `json:"reply_to,omitempty"`
-	Subject        string             `json:"subject,omitempty"`
-	Html           string             `json:"html,omitempty"`
-	Text           string             `json:"text,omitempty"`
-	Headers        map[string]string  `json:"headers,omitempty"`
-	Tags           []string           `json:"tags,omitempty"`
-	Attachments    []Attachment       `json:"attachments,omitempty"`
-	IdempotencyKey string             `json:"idempotency_key,omitempty"`
-	ScheduledAt    string             `json:"scheduled_at,omitempty"`
-	TemplateID     string             `json:"template_id,omitempty"`
-	Variables      map[string]string  `json:"variables,omitempty"`
+	From           string            `json:"from"`
+	To             []string          `json:"to"`
+	Cc             []string          `json:"cc,omitempty"`
+	Bcc            []string          `json:"bcc,omitempty"`
+	ReplyTo        string            `json:"reply_to,omitempty"`
+	Subject        string            `json:"subject,omitempty"`
+	Html           string            `json:"html,omitempty"`
+	Text           string            `json:"text,omitempty"`
+	Headers        map[string]string `json:"headers,omitempty"`
+	Tags           []string          `json:"tags,omitempty"`
+	Attachments    []Attachment      `json:"attachments,omitempty"`
+	IdempotencyKey string            `json:"idempotency_key,omitempty"`
+	ScheduledAt    string            `json:"scheduled_at,omitempty"`
+	TemplateID     string            `json:"template_id,omitempty"`
+	Variables      map[string]string `json:"variables,omitempty"`
 	// Append a one-click List-Unsubscribe header.
 	Unsubscribe *bool `json:"unsubscribe,omitempty"`
 	// Per-send override of the domain-level open/click tracking defaults.

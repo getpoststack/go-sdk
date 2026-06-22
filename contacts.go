@@ -14,39 +14,39 @@ type ContactsResource struct {
 
 // Contact is a subscriber record.
 type Contact struct {
-	ID           string                 `json:"id"`
-	Email        string                 `json:"email"`
-	FirstName    string                 `json:"firstName,omitempty"`
-	LastName     string                 `json:"lastName,omitempty"`
-	Unsubscribed bool                   `json:"unsubscribed"`
-	Properties   map[string]any         `json:"properties,omitempty"`
-	CreatedAt    string                 `json:"createdAt"`
+	ID           string         `json:"id"`
+	Email        string         `json:"email"`
+	FirstName    string         `json:"firstName,omitempty"`
+	LastName     string         `json:"lastName,omitempty"`
+	Unsubscribed bool           `json:"unsubscribed"`
+	Properties   map[string]any `json:"properties,omitempty"`
+	CreatedAt    string         `json:"createdAt"`
 }
 
 // CreateContactInput is the payload for POST /contacts.
 type CreateContactInput struct {
-	Email        string                 `json:"email"`
-	FirstName    string                 `json:"first_name,omitempty"`
-	LastName     string                 `json:"last_name,omitempty"`
-	Unsubscribed *bool                  `json:"unsubscribed,omitempty"`
-	Properties   map[string]any         `json:"properties,omitempty"`
+	Email        string         `json:"email"`
+	FirstName    string         `json:"first_name,omitempty"`
+	LastName     string         `json:"last_name,omitempty"`
+	Unsubscribed *bool          `json:"unsubscribed,omitempty"`
+	Properties   map[string]any `json:"properties,omitempty"`
 }
 
 // UpdateContactInput is the payload for PATCH /contacts/:id.
 type UpdateContactInput struct {
-	FirstName    string                 `json:"first_name,omitempty"`
-	LastName     string                 `json:"last_name,omitempty"`
-	Unsubscribed *bool                  `json:"unsubscribed,omitempty"`
-	Properties   map[string]any         `json:"properties,omitempty"`
+	FirstName    string         `json:"first_name,omitempty"`
+	LastName     string         `json:"last_name,omitempty"`
+	Unsubscribed *bool          `json:"unsubscribed,omitempty"`
+	Properties   map[string]any `json:"properties,omitempty"`
 }
 
 // ImportContactInput is one row in a bulk import.
 type ImportContactInput struct {
-	Email        string                 `json:"email"`
-	FirstName    string                 `json:"first_name,omitempty"`
-	LastName     string                 `json:"last_name,omitempty"`
-	Unsubscribed *bool                  `json:"unsubscribed,omitempty"`
-	Properties   map[string]any         `json:"properties,omitempty"`
+	Email        string         `json:"email"`
+	FirstName    string         `json:"first_name,omitempty"`
+	LastName     string         `json:"last_name,omitempty"`
+	Unsubscribed *bool          `json:"unsubscribed,omitempty"`
+	Properties   map[string]any `json:"properties,omitempty"`
 }
 
 // ImportContactsInput is the payload for POST /contacts/import.
