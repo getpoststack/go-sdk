@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"strconv"
 )
 
 // BroadcastsResource exposes /broadcasts endpoints.
@@ -24,18 +25,25 @@ const (
 
 // Broadcast is a one-off email blast to a segment.
 type Broadcast struct {
-	ID              int             `json:"id"`
-	PublicID        string          `json:"publicId"`
-	Subject         string          `json:"subject"`
-	Status          BroadcastStatus `json:"status"`
-	TotalRecipients int             `json:"totalRecipients"`
-	DeliveredCount  int             `json:"deliveredCount"`
-	OpenedCount     int             `json:"openedCount"`
-	ClickedCount    int             `json:"clickedCount"`
-	BouncedCount    int             `json:"bouncedCount"`
-	CreatedAt       string          `json:"createdAt"`
-	SentAt          string          `json:"sentAt,omitempty"`
-	ScheduledAt     string          `json:"scheduledAt,omitempty"`
+	ID       int             `json:"id"`
+	PublicID string          `json:"publicId"`
+	Name     *string         `json:"name"`
+	Subject  string          `json:"subject"`
+	Status   BroadcastStatus `json:"status"`
+	// SegmentPublicID is the target segment ("seg_…").
+	SegmentPublicID *string `json:"segmentPublicId"`
+	// TopicPublicID is the subscription topic ("top_…") when topic-scoped.
+	TopicPublicID *string `json:"topicPublicId"`
+	// Deprecated: internal numeric id; use SegmentPublicID.
+	SegmentID       *int   `json:"segmentId"`
+	TotalRecipients int    `json:"totalRecipients"`
+	DeliveredCount  int    `json:"deliveredCount"`
+	OpenedCount     int    `json:"openedCount"`
+	ClickedCount    int    `json:"clickedCount"`
+	BouncedCount    int    `json:"bouncedCount"`
+	CreatedAt       string `json:"createdAt"`
+	SentAt          string `json:"sentAt,omitempty"`
+	ScheduledAt     string `json:"scheduledAt,omitempty"`
 }
 
 // CreateBroadcastInput is the payload for POST /broadcasts.
@@ -48,7 +56,32 @@ type CreateBroadcastInput struct {
 	ReplyTo     string `json:"reply_to,omitempty"`
 	Name        string `json:"name,omitempty"`
 	ScheduledAt string `json:"scheduled_at,omitempty"`
-	TopicID     *int   `json:"topic_id,omitempty"`
+	// TopicID is a subscription topic publicId ("top_…"): contacts who
+	// opted out of it are skipped at send time.
+	TopicID string `json:"topic_id,omitempty"`
+	// ABTest splits a test sample across 2–5 subject/body variants and sends
+	// the winner to the rest.
+	ABTest *BroadcastABTestInput `json:"ab_test,omitempty"`
+}
+
+// BroadcastABTestVariantInput is one A/B variant.
+type BroadcastABTestVariantInput struct {
+	Name    string `json:"name"` // 1–10 chars, e.g. "A"
+	Subject string `json:"subject"`
+	HTML    string `json:"html,omitempty"`
+	Text    string `json:"text,omitempty"`
+	Weight  int    `json:"weight"` // 1–100
+}
+
+// BroadcastABTestInput configures an A/B test on a broadcast.
+type BroadcastABTestInput struct {
+	Variants []BroadcastABTestVariantInput `json:"variants"` // 2–5
+	// TestSampleSize is the percentage of the audience in the test, 5–50
+	// (server default 20).
+	TestSampleSize *int `json:"test_sample_size,omitempty"`
+	// TestDurationMinutes is how long to collect opens before picking the
+	// winner, 30–1440 (server default 120).
+	TestDurationMinutes *int `json:"test_duration_minutes,omitempty"`
 }
 
 // UpdateBroadcastInput is the payload for PATCH /broadcasts/:id.
@@ -61,7 +94,17 @@ type UpdateBroadcastInput struct {
 	ReplyTo     string `json:"reply_to,omitempty"`
 	Name        string `json:"name,omitempty"`
 	ScheduledAt string `json:"scheduled_at,omitempty"`
-	TopicID     *int   `json:"topic_id,omitempty"`
+	// TopicID is a subscription topic publicId ("top_…").
+	TopicID string                `json:"topic_id,omitempty"`
+	ABTest  *BroadcastABTestInput `json:"ab_test,omitempty"`
+	// ClearTopic detaches the topic (sends topic_id: null).
+	ClearTopic bool `json:"-"`
+}
+
+// MarshalJSON sends topic_id: null when ClearTopic is set.
+func (in UpdateBroadcastInput) MarshalJSON() ([]byte, error) {
+	type plain UpdateBroadcastInput
+	return marshalWithNulls(plain(in), map[string]bool{"topic_id": in.ClearTopic})
 }
 
 // TestBroadcastInput is the payload for POST /broadcasts/:id/test.
@@ -80,16 +123,26 @@ type BroadcastVariant struct {
 	ClickedCount   int    `json:"clickedCount"`
 }
 
-// BroadcastVariantWinner identifies the winning variant of an A/B test.
-type BroadcastVariantWinner struct {
-	VariantID int    `json:"variantId"`
-	Metric    string `json:"metric"`
+// BroadcastVariantStat is one A/B variant's performance.
+type BroadcastVariantStat struct {
+	ID             int     `json:"id"`
+	Name           string  `json:"name"`
+	Subject        string  `json:"subject"`
+	Weight         int     `json:"weight"`
+	RecipientCount int     `json:"recipientCount"`
+	DeliveredCount int     `json:"deliveredCount"`
+	OpenedCount    int     `json:"openedCount"`
+	ClickedCount   int     `json:"clickedCount"`
+	BouncedCount   int     `json:"bouncedCount"`
+	OpenRate       float64 `json:"openRate"`  // 0–1
+	ClickRate      float64 `json:"clickRate"` // 0–1
 }
 
-// BroadcastVariantStats wraps variant performance and winner.
+// BroadcastVariantStats is the result of GetVariantStats. WinnerVariantID is
+// nil until a winner has been picked.
 type BroadcastVariantStats struct {
-	Variants []BroadcastVariant      `json:"variants"`
-	Winner   *BroadcastVariantWinner `json:"winner,omitempty"`
+	Variants        []BroadcastVariantStat `json:"variants"`
+	WinnerVariantID *int                   `json:"winnerVariantId"`
 }
 
 // BroadcastVariantsResponse wraps GET /broadcasts/:id/variants.
@@ -117,10 +170,33 @@ func (r *BroadcastsResource) Create(ctx context.Context, input *CreateBroadcastI
 	return out, nil
 }
 
-// List returns all broadcasts.
-func (r *BroadcastsResource) List(ctx context.Context, params *ListParams) (*BroadcastListResponse, error) {
+// ListBroadcastsParams is the query set for GET /broadcasts.
+type ListBroadcastsParams struct {
+	Page    *int
+	PerPage *int
+	// Search matches a substring of the subject (case-insensitive).
+	Search string
+	Status BroadcastStatus
+}
+
+func (p *ListBroadcastsParams) values() url.Values {
+	if p == nil {
+		return url.Values{}
+	}
+	v := listParamsValues(&ListParams{Page: p.Page, PerPage: p.PerPage})
+	if p.Search != "" {
+		v.Set("search", p.Search)
+	}
+	if p.Status != "" {
+		v.Set("status", string(p.Status))
+	}
+	return v
+}
+
+// List returns broadcasts, newest first. params may be nil.
+func (r *BroadcastsResource) List(ctx context.Context, params *ListBroadcastsParams) (*BroadcastListResponse, error) {
 	out := &BroadcastListResponse{}
-	if err := r.client.get(ctx, "/broadcasts", listParamsValues(params), out); err != nil {
+	if err := r.client.get(ctx, "/broadcasts", params.values(), out); err != nil {
 		return nil, err
 	}
 	return out, nil
@@ -215,6 +291,161 @@ func (r *BroadcastsResource) GetVariants(ctx context.Context, id string) (*Broad
 func (r *BroadcastsResource) GetVariantStats(ctx context.Context, id string) (*BroadcastVariantStats, error) {
 	out := &BroadcastVariantStats{}
 	if err := r.client.get(ctx, fmt.Sprintf("/broadcasts/%s/variant-stats", url.PathEscape(id)), nil, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// EndAbTest ends a running A/B test now: the leading variant is picked as
+// the winner and sent to the rest of the audience.
+func (r *BroadcastsResource) EndAbTest(ctx context.Context, id string) (*SuccessResponse, error) {
+	out := &SuccessResponse{}
+	if err := r.client.post(ctx, fmt.Sprintf("/broadcasts/%s/end-ab-test", url.PathEscape(id)), nil, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// BroadcastPerformanceMetric is the sort key of Broadcasts.ListPerformance.
+type BroadcastPerformanceMetric string
+
+const (
+	BroadcastMetricOpenRate  BroadcastPerformanceMetric = "open_rate"
+	BroadcastMetricClickRate BroadcastPerformanceMetric = "click_rate"
+	BroadcastMetricDelivered BroadcastPerformanceMetric = "delivered"
+)
+
+// BroadcastPerformanceRow is the headline numbers of one broadcast. Rates
+// are 0–1 of TotalRecipients.
+type BroadcastPerformanceRow struct {
+	ID              string  `json:"id"` // publicId
+	Subject         string  `json:"subject"`
+	Status          string  `json:"status"`
+	SentAt          *string `json:"sent_at"`
+	TotalRecipients int     `json:"total_recipients"`
+	Delivered       int     `json:"delivered"`
+	Opened          int     `json:"opened"`
+	Clicked         int     `json:"clicked"`
+	Bounced         int     `json:"bounced"`
+	OpenRate        float64 `json:"open_rate"`
+	ClickRate       float64 `json:"click_rate"`
+}
+
+// ListBroadcastPerformanceParams is the query set for GET
+// /broadcasts/performance.
+type ListBroadcastPerformanceParams struct {
+	// Since keeps only broadcasts created at or after this ISO 8601 time.
+	Since string
+	// Metric is the sort key; the server default is click_rate.
+	Metric BroadcastPerformanceMetric
+	// Limit defaults to 20 on the server, max 100.
+	Limit *int
+}
+
+// BroadcastPerformanceLeaderboard is the result of ListPerformance: sent and
+// sending broadcasts ranked by Metric, best first.
+type BroadcastPerformanceLeaderboard struct {
+	Metric     BroadcastPerformanceMetric `json:"metric"`
+	Since      *string                    `json:"since"`
+	Broadcasts []BroadcastPerformanceRow  `json:"broadcasts"`
+}
+
+// BroadcastPerformanceSummary is one broadcast's numbers in Performance.
+type BroadcastPerformanceSummary struct {
+	BroadcastPerformanceRow
+	// InProgress counts messages still being retried against the recipient's
+	// server, so Delivered + Bounced < TotalRecipients is not lost mail.
+	InProgress int `json:"in_progress"`
+}
+
+// BroadcastPerformance is the result of Broadcasts.Performance. Variants is
+// nil unless the broadcast is an A/B test.
+type BroadcastPerformance struct {
+	Broadcast BroadcastPerformanceSummary `json:"broadcast"`
+	Variants  *BroadcastVariantStats      `json:"variants"`
+}
+
+// BroadcastNonResponder is a contact who received a broadcast (the message
+// was delivered) but did not open, or did not click, it. ID is the contact's
+// internal numeric id.
+type BroadcastNonResponder struct {
+	ID        int     `json:"id"`
+	Email     string  `json:"email"`
+	FirstName *string `json:"first_name"`
+	LastName  *string `json:"last_name"`
+}
+
+// BroadcastNonResponders is the result of NonOpeners and NonClickers.
+type BroadcastNonResponders struct {
+	Broadcast struct {
+		ID      string `json:"id"` // publicId
+		Subject string `json:"subject"`
+	} `json:"broadcast"`
+	Count    int                     `json:"count"`
+	Contacts []BroadcastNonResponder `json:"contacts"`
+}
+
+// NonRespondersParams limits NonOpeners/NonClickers. Limit defaults to 500
+// on the server, max 5000.
+type NonRespondersParams struct {
+	Limit *int
+}
+
+func (p *NonRespondersParams) values() url.Values {
+	v := url.Values{}
+	if p != nil && p.Limit != nil {
+		v.Set("limit", strconv.Itoa(*p.Limit))
+	}
+	return v
+}
+
+// ListPerformance ranks the team's sent broadcasts by a metric. params may
+// be nil.
+func (r *BroadcastsResource) ListPerformance(ctx context.Context, params *ListBroadcastPerformanceParams) (*BroadcastPerformanceLeaderboard, error) {
+	q := url.Values{}
+	if params != nil {
+		if params.Since != "" {
+			q.Set("since", params.Since)
+		}
+		if params.Metric != "" {
+			q.Set("metric", string(params.Metric))
+		}
+		if params.Limit != nil {
+			q.Set("limit", strconv.Itoa(*params.Limit))
+		}
+	}
+	out := &BroadcastPerformanceLeaderboard{}
+	if err := r.client.get(ctx, "/broadcasts/performance", q, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// Performance returns one broadcast's headline numbers, plus A/B variant
+// stats when it is an A/B test.
+func (r *BroadcastsResource) Performance(ctx context.Context, id string) (*BroadcastPerformance, error) {
+	out := &BroadcastPerformance{}
+	if err := r.client.get(ctx, fmt.Sprintf("/broadcasts/%s/performance", url.PathEscape(id)), nil, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// NonOpeners returns the recipients whose message was delivered but never
+// opened. params may be nil.
+func (r *BroadcastsResource) NonOpeners(ctx context.Context, id string, params *NonRespondersParams) (*BroadcastNonResponders, error) {
+	out := &BroadcastNonResponders{}
+	if err := r.client.get(ctx, fmt.Sprintf("/broadcasts/%s/non-openers", url.PathEscape(id)), params.values(), out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// NonClickers returns the recipients whose message was delivered but who
+// clicked no tracked link. params may be nil.
+func (r *BroadcastsResource) NonClickers(ctx context.Context, id string, params *NonRespondersParams) (*BroadcastNonResponders, error) {
+	out := &BroadcastNonResponders{}
+	if err := r.client.get(ctx, fmt.Sprintf("/broadcasts/%s/non-clickers", url.PathEscape(id)), params.values(), out); err != nil {
 		return nil, err
 	}
 	return out, nil

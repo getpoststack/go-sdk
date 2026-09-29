@@ -11,6 +11,7 @@ import (
 	mrand "math/rand/v2"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -19,7 +20,7 @@ import (
 // independently (TS, Python, and Go each have their own release cadence); this
 // constant is bumped on Go-SDK releases and surfaces in `User-Agent`-based
 // attribution in server logs.
-const SDKVersion = "0.5.0"
+const SDKVersion = "0.8.0"
 
 const (
 	defaultBaseURL    = "https://api.poststack.dev"
@@ -27,6 +28,10 @@ const (
 	defaultUserAgent  = "PostStack-Go-SDK/" + SDKVersion
 	defaultMaxRetries = 3
 	baseRetryDelay    = 250 * time.Millisecond
+	// maxRetryAfter caps how long the client will sleep on a server-supplied
+	// Retry-After. A longer wait is handed back to the caller as the *Error
+	// (with RetryAfter set) rather than blocking a goroutine for minutes.
+	maxRetryAfter = 60 * time.Second
 )
 
 // Client is the PostStack API client. Instances are safe for concurrent use.
@@ -63,6 +68,8 @@ type Client struct {
 	Workflows          *WorkflowsResource
 	SignupForms        *SignupFormsResource
 	EmailValidations   *EmailValidationsResource
+	// NotificationChannels are Slack/Discord/Telegram alert channels.
+	NotificationChannels *NotificationChannelsResource
 }
 
 // NewClient constructs a *Client with the supplied API key and options.
@@ -99,11 +106,48 @@ func NewClient(apiKey string, opts ...ClientOption) *Client {
 
 // isRetryableStatus reports whether a given HTTP status should trigger a
 // retry (network-ish server-side failures that a replay could plausibly
-// resolve).
+// resolve). 429 is handled separately by shouldRetry429.
 func isRetryableStatus(status int) bool {
 	return status == http.StatusRequestTimeout ||
-		status == http.StatusTooManyRequests ||
 		(status >= 500 && status < 600)
+}
+
+// shouldRetry429 reports whether a 429 is a throttle that clears with time.
+//
+// The API answers 429 for two different things: the per-key request rate
+// limit, and plan quotas (the monthly email limit, the daily cap on sends to
+// external recipients). Only the first clears by waiting, and only the rate
+// limiter sends a Retry-After header, so a 429 without one is a quota and is
+// returned at once instead of being retried into the same wall. A 429 whose
+// code is anything other than rate_limit_exceeded is treated the same way —
+// the API names its quotas monthly_limit_exceeded, daily_limit_exceeded and
+// send_limit_exceeded.
+func shouldRetry429(e *Error) bool {
+	if e.Code != "" && e.Code != "rate_limit_exceeded" {
+		return false
+	}
+	return e.RetryAfter > 0
+}
+
+// parseRetryAfter reads a Retry-After header: delta-seconds or an HTTP date.
+// Returns 0 when absent or unparseable.
+func parseRetryAfter(h string) time.Duration {
+	h = strings.TrimSpace(h)
+	if h == "" {
+		return 0
+	}
+	if secs, err := strconv.Atoi(h); err == nil {
+		if secs < 0 {
+			return 0
+		}
+		return time.Duration(secs) * time.Second
+	}
+	if t, err := http.ParseTime(h); err == nil {
+		if d := time.Until(t); d > 0 {
+			return d
+		}
+	}
+	return 0
 }
 
 // generateIdempotencyKey returns a 128-bit random key, hex-encoded. Used so
@@ -134,8 +178,11 @@ func retryDelay(attempt int) time.Duration {
 // doRequest performs an HTTP request against the API and decodes the JSON
 // response into out. If out is nil, the response body is discarded.
 //
-// Transient failures (network errors, 408, 429, 5xx) are retried with
-// exponential backoff up to the client's configured maxRetries. POST
+// Transient failures (network errors, 408, 5xx) are retried with
+// exponential backoff up to the client's configured maxRetries, waiting for
+// the server's Retry-After instead when it sends one. A 429 is retried only
+// when it is a rate limit (it carries Retry-After); a quota 429 is returned
+// at once. POST
 // requests auto-include an Idempotency-Key header so a retry after the
 // server already processed the request is coalesced rather than duplicating
 // the side-effect.
@@ -219,11 +266,23 @@ func (c *Client) doRequest(
 		}
 
 		if resp.StatusCode >= 400 {
-			if isRetryableStatus(resp.StatusCode) && attempt < c.maxRetries {
-				sleepCtx(ctx, retryDelay(attempt))
-				continue
+			apiErr := parseAPIError(resp, respBody)
+			if attempt < c.maxRetries {
+				if resp.StatusCode == http.StatusTooManyRequests {
+					if shouldRetry429(apiErr) && apiErr.RetryAfter <= maxRetryAfter {
+						sleepCtx(ctx, apiErr.RetryAfter)
+						continue
+					}
+				} else if isRetryableStatus(resp.StatusCode) {
+					delay := retryDelay(attempt)
+					if apiErr.RetryAfter > 0 && apiErr.RetryAfter <= maxRetryAfter {
+						delay = apiErr.RetryAfter
+					}
+					sleepCtx(ctx, delay)
+					continue
+				}
 			}
-			return parseAPIError(resp, respBody)
+			return apiErr
 		}
 
 		if out == nil || len(respBody) == 0 {
@@ -271,7 +330,7 @@ func sleepCtx(ctx context.Context, d time.Duration) {
 }
 
 // parseAPIError constructs a *Error from a non-2xx response.
-func parseAPIError(resp *http.Response, body []byte) error {
+func parseAPIError(resp *http.Response, body []byte) *Error {
 	var payload struct {
 		ErrorMsg string `json:"error"`
 		Code     string `json:"code"`
@@ -292,6 +351,8 @@ func parseAPIError(resp *http.Response, body []byte) error {
 		Message:    message,
 		Code:       payload.Code,
 		RequestID:  resp.Header.Get("X-Request-Id"),
+		RetryAfter: parseRetryAfter(resp.Header.Get("Retry-After")),
+		Headers:    resp.Header.Clone(),
 	}
 }
 

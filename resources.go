@@ -19,4 +19,5 @@ func (c *Client) attachResources() {
 	c.Workflows = &WorkflowsResource{client: c}
 	c.SignupForms = &SignupFormsResource{client: c}
 	c.EmailValidations = &EmailValidationsResource{client: c}
+	c.NotificationChannels = &NotificationChannelsResource{client: c}
 }

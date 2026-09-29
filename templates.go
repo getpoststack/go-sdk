@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"strconv"
 )
 
 // TemplatesResource exposes /templates endpoints.
@@ -32,6 +33,12 @@ type CreateTemplateInput struct {
 	HTML      string   `json:"html"`
 	Text      string   `json:"text,omitempty"`
 	Variables []string `json:"variables,omitempty"`
+	// BuilderType is the authoring mode: "html" or "visual". A visual
+	// template stores BuilderBlocks and PostStack compiles it to HTML.
+	BuilderType string `json:"builder_type,omitempty"`
+	// BuilderBlocks is the visual builder's document (an object wrapping
+	// the block list) when BuilderType is "visual".
+	BuilderBlocks map[string]any `json:"builder_blocks,omitempty"`
 }
 
 // UpdateTemplateInput is the payload for PATCH /templates/:id.
@@ -41,28 +48,58 @@ type UpdateTemplateInput struct {
 	HTML      string   `json:"html,omitempty"`
 	Text      string   `json:"text,omitempty"`
 	Variables []string `json:"variables,omitempty"`
+	// BuilderType is the authoring mode: "html" or "visual". A visual
+	// template stores BuilderBlocks and PostStack compiles it to HTML.
+	BuilderType string `json:"builder_type,omitempty"`
+	// BuilderBlocks is the visual builder's document (an object wrapping
+	// the block list) when BuilderType is "visual".
+	BuilderBlocks map[string]any `json:"builder_blocks,omitempty"`
 }
 
-// TemplatePreset is a starter template the user can duplicate.
+// TemplatePreset is a starter template the user can copy with UsePreset.
+// ID is a string such as "welcome".
 type TemplatePreset struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	Description string `json:"description,omitempty"`
-	Thumbnail   string `json:"thumbnail,omitempty"`
-	Subject     string `json:"subject"`
-	HTML        string `json:"html"`
-	Text        string `json:"text,omitempty"`
+	ID        string   `json:"id"`
+	Name      string   `json:"name"`
+	Subject   string   `json:"subject"`
+	HTML      string   `json:"html"`
+	Variables []string `json:"variables,omitempty"`
 }
 
 // TemplatePresetsResponse wraps the list of presets.
 type TemplatePresetsResponse struct {
-	Presets []TemplatePreset `json:"presets"`
+	Data []TemplatePreset `json:"data"`
+}
+
+// RenderTemplateInput is the payload for POST /templates/:id/render.
+type RenderTemplateInput struct {
+	Variables map[string]string `json:"variables,omitempty"`
+}
+
+// RenderedTemplate is a template rendered with variables, without sending.
+type RenderedTemplate struct {
+	Subject string  `json:"subject"`
+	HTML    string  `json:"html"`
+	Text    *string `json:"text"`
+	// MissingVariables are variables the template uses that were not
+	// supplied; TemplateVariables are all the variables it uses.
+	MissingVariables  []string `json:"missing_variables"`
+	TemplateVariables []string `json:"template_variables"`
 }
 
 // TemplateListResponse wraps a paginated template collection.
 type TemplateListResponse struct {
 	Data []Template     `json:"data"`
 	Meta PaginationMeta `json:"meta"`
+	// Counts totals published and draft templates matching Search; it
+	// ignores the Published filter.
+	Counts TemplateCounts `json:"counts"`
+}
+
+// TemplateCounts is the published/draft split in TemplateListResponse.
+type TemplateCounts struct {
+	Published int `json:"published"`
+	Draft     int `json:"draft"`
 }
 
 // templateEnvelope unwraps `{ template: ... }` so the public methods can
@@ -80,10 +117,35 @@ func (r *TemplatesResource) Create(ctx context.Context, input *CreateTemplateInp
 	return &out.Template, nil
 }
 
-// List returns all templates.
-func (r *TemplatesResource) List(ctx context.Context, params *ListParams) (*TemplateListResponse, error) {
+// ListTemplatesParams is the query set for GET /templates.
+type ListTemplatesParams struct {
+	Page    *int
+	PerPage *int
+	// Search matches a substring of the name.
+	Search string
+	// Published: true for published templates only, false for drafts only,
+	// nil for both.
+	Published *bool
+}
+
+func (p *ListTemplatesParams) values() url.Values {
+	if p == nil {
+		return url.Values{}
+	}
+	v := listParamsValues(&ListParams{Page: p.Page, PerPage: p.PerPage})
+	if p.Search != "" {
+		v.Set("search", p.Search)
+	}
+	if p.Published != nil {
+		v.Set("published", strconv.FormatBool(*p.Published))
+	}
+	return v
+}
+
+// List returns templates. params may be nil.
+func (r *TemplatesResource) List(ctx context.Context, params *ListTemplatesParams) (*TemplateListResponse, error) {
 	out := &TemplateListResponse{}
-	if err := r.client.get(ctx, "/templates", listParamsValues(params), out); err != nil {
+	if err := r.client.get(ctx, "/templates", params.values(), out); err != nil {
 		return nil, err
 	}
 	return out, nil
@@ -152,10 +214,24 @@ func (r *TemplatesResource) GetPresets(ctx context.Context) (*TemplatePresetsRes
 	return out, nil
 }
 
-// UsePreset instantiates a template from a named preset.
+// UsePreset creates a new template from a preset, by the preset's string id
+// (e.g. "welcome", from GetPresets).
 func (r *TemplatesResource) UsePreset(ctx context.Context, presetID string) (*Template, error) {
-	out := &Template{}
+	out := &templateEnvelope{}
 	if err := r.client.post(ctx, fmt.Sprintf("/templates/presets/%s/use", url.PathEscape(presetID)), nil, out); err != nil {
+		return nil, err
+	}
+	return &out.Template, nil
+}
+
+// Render renders a template with the supplied variables without sending
+// anything. input may be nil.
+func (r *TemplatesResource) Render(ctx context.Context, id string, input *RenderTemplateInput) (*RenderedTemplate, error) {
+	if input == nil {
+		input = &RenderTemplateInput{}
+	}
+	out := &RenderedTemplate{}
+	if err := r.client.post(ctx, fmt.Sprintf("/templates/%s/render", url.PathEscape(id)), input, out); err != nil {
 		return nil, err
 	}
 	return out, nil

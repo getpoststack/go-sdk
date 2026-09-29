@@ -29,10 +29,11 @@ type Suppression struct {
 	CreatedAt string            `json:"createdAt"`
 }
 
-// AddSuppressionInput is the payload for POST /suppressions.
+// AddSuppressionInput is the payload for POST /suppressions. Reason is
+// required by the API (hard_bounce, complaint, unsubscribe or manual).
 type AddSuppressionInput struct {
 	Email  string            `json:"email"`
-	Reason SuppressionReason `json:"reason,omitempty"`
+	Reason SuppressionReason `json:"reason"`
 }
 
 // SuppressionListResponse wraps a paginated suppression collection.

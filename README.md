@@ -61,30 +61,45 @@ client := poststack.NewClient(
 	"sk_live_...",
 	poststack.WithBaseURL("https://api.poststack.dev"),
 	poststack.WithTimeout(60*time.Second),
-	poststack.WithHTTPClient(customHTTPClient), // for retries / tracing
+	poststack.WithHTTPClient(customHTTPClient), // e.g. for tracing
+	poststack.WithMaxRetries(3),
 	poststack.WithUserAgent("MyApp/1.0"),
 )
 ```
 
+## Retries
+
+Network errors, timeouts, `408` and `5xx` are retried up to `WithMaxRetries`
+times (default 3) with full-jitter exponential backoff, waiting for the
+server's `Retry-After` instead when it sends one. A `429` is retried only when
+it is the request rate limit (it carries `Retry-After`, and the client waits
+exactly that long, up to 60 s). A `429` for a plan quota — the monthly email
+limit or the daily cap on external sends — is returned at once:
+`apiErr.IsQuotaExceeded()` reports it, and `apiErr.RetryAfter` /
+`apiErr.Headers` expose the response headers. Every POST carries one
+`Idempotency-Key` shared by all its retries.
+
 ## Resources
 
-The `*Client` exposes 15 resource fields mirroring the REST API:
+The `*Client` exposes 17 resource fields mirroring the REST API:
 
-- `client.Emails` — send / batch / get / list / reschedule / cancel / events / insights
-- `client.Domains` — create / verify / update / DMARC reports / stats
+- `client.Emails` — send / batch / get / list / reschedule / cancel / events / insights / preview / spam preview
+- `client.Domains` — create / verify / update / IP assignment / DKIM rotation (start / activate / cancel) / DMARC reports, stats and sources / inbox placement
 - `client.Contacts` — create / list / import / export CSV / unsubscribe
-- `client.ContactProperties` — custom contact columns
-- `client.Segments` — segment CRUD + preview rules
-- `client.Templates` — template CRUD + publish / duplicate / presets
-- `client.Webhooks` — webhook CRUD + test / replay delivery
-- `client.Broadcasts` — broadcast CRUD + send / variants
+- `client.ContactProperties` — custom contact columns + select option usage
+- `client.Segments` — segment CRUD + preview rules / members / growth / broadcasts
+- `client.Templates` — template CRUD (search / published filters) + publish / duplicate / render / presets
+- `client.Webhooks` — webhook CRUD + test / deliveries / replay / batch replay + signature verification and secret rotation
+- `client.Broadcasts` — broadcast CRUD (search / status filters, A/B tests, topics) + send / test / resend / variants / end A/B test / performance / leaderboard / non-openers / non-clickers
 - `client.Suppressions` — manage suppression list
 - `client.APIKeys` — programmatic API-key management
-- `client.Mailboxes` — IMAP mailboxes + aliases
-- `client.SubscriptionTopics` — user-facing subscription preferences
-- `client.Workflows` — marketing automation
+- `client.Mailboxes` — IMAP mailboxes (domain filter) + aliases / filters / signature / shares / unread summary
+- `client.InboundEmails` — received mail, replies and attachments
+- `client.SubscriptionTopics` — topic CRUD + subscribers + per-contact subscriptions
+- `client.Workflows` — marketing automation: graph / activate / pause / trigger / application events (`PostEvent`)
 - `client.SignupForms` — hosted signup forms
 - `client.EmailValidations` — single + batch address verification
+- `client.NotificationChannels` — Slack / Discord / Telegram alert channels + test / deliveries / replay
 
 All methods take a `context.Context` first and return typed responses or a `*poststack.Error` on API failure. Use `errors.As` to recover the `*Error` and inspect `StatusCode`, `Message`, `Code`, and `RequestID`.
 

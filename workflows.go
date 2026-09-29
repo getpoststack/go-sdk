@@ -27,6 +27,9 @@ const (
 	WorkflowTriggerContactCreated    WorkflowTriggerType = "contact.created"
 	WorkflowTriggerContactSubscribed WorkflowTriggerType = "contact.subscribed"
 	WorkflowTriggerManual            WorkflowTriggerType = "manual"
+	// WorkflowTriggerCustom starts on an application event posted with
+	// Workflows.PostEvent whose name matches trigger_config.eventName.
+	WorkflowTriggerCustom WorkflowTriggerType = "custom"
 )
 
 // Workflow is an automation graph.
@@ -115,8 +118,17 @@ type CreateWorkflowInput struct {
 
 // UpdateWorkflowInput is the payload for PATCH /workflows/:id.
 type UpdateWorkflowInput struct {
-	Name          string         `json:"name,omitempty"`
-	TriggerConfig map[string]any `json:"trigger_config,omitempty"`
+	Name          string              `json:"name,omitempty"`
+	TriggerType   WorkflowTriggerType `json:"trigger_type,omitempty"`
+	TriggerConfig map[string]any      `json:"trigger_config,omitempty"`
+	// ClearTriggerConfig sends trigger_config: null.
+	ClearTriggerConfig bool `json:"-"`
+}
+
+// MarshalJSON sends trigger_config: null when ClearTriggerConfig is set.
+func (in UpdateWorkflowInput) MarshalJSON() ([]byte, error) {
+	type plain UpdateWorkflowInput
+	return marshalWithNulls(plain(in), map[string]bool{"trigger_config": in.ClearTriggerConfig})
 }
 
 // TriggerWorkflowInput is the payload for POST /workflows/:id/trigger.
@@ -124,6 +136,24 @@ type TriggerWorkflowInput struct {
 	// ContactID is the contact publicId (e.g. "con_..."), resolved team-scoped
 	// server-side.
 	ContactID string `json:"contact_id"`
+}
+
+// WorkflowRun is one contact's enrolment in a workflow.
+type WorkflowRun struct {
+	ID            int     `json:"id"`
+	WorkflowID    int     `json:"workflowId"`
+	ContactID     int     `json:"contactId"`
+	Status        string  `json:"status"` // running | completed | failed | …
+	CurrentNodeID *int    `json:"currentNodeId"`
+	NodesVisited  int     `json:"nodesVisited"`
+	StartedAt     string  `json:"startedAt"`
+	CompletedAt   *string `json:"completedAt"`
+}
+
+// TriggerWorkflowResult is the result of Workflows.Trigger: the run it
+// started.
+type TriggerWorkflowResult struct {
+	Run WorkflowRun `json:"run"`
 }
 
 // WorkflowResponse wraps a single-workflow API result.
@@ -226,10 +256,40 @@ func (r *WorkflowsResource) Pause(ctx context.Context, id string) (*WorkflowResp
 	return out, nil
 }
 
-// Trigger runs a manual-trigger workflow for a contact.
-func (r *WorkflowsResource) Trigger(ctx context.Context, id string, input *TriggerWorkflowInput) (*SuccessResponse, error) {
-	out := &SuccessResponse{}
+// Trigger starts a run of a manual-trigger workflow for a contact and
+// returns it. The workflow must be active and its trigger type manual,
+// otherwise the API answers 422.
+func (r *WorkflowsResource) Trigger(ctx context.Context, id string, input *TriggerWorkflowInput) (*TriggerWorkflowResult, error) {
+	out := &TriggerWorkflowResult{}
 	if err := r.client.post(ctx, fmt.Sprintf("/workflows/%s/trigger", url.PathEscape(id)), input, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// WorkflowEventInput is the payload for POST /workflows/events. Identify
+// the contact by ContactID (a "con_…" publicId) or Email; one is required.
+type WorkflowEventInput struct {
+	// Event is your own event name, matched EXACTLY (case-sensitive) against
+	// each custom-trigger workflow's event name.
+	Event     string `json:"event"`
+	ContactID string `json:"contact_id,omitempty"`
+	Email     string `json:"email,omitempty"`
+}
+
+// WorkflowEventResult is the result of PostEvent. Matched is the number of
+// workflows the event started a run in.
+type WorkflowEventResult struct {
+	Event   string `json:"event"`
+	Matched int    `json:"matched"`
+}
+
+// PostEvent records an application-defined event and enrols the contact in
+// every ACTIVE workflow whose custom trigger names that event. Check
+// Matched: a misspelled event name is accepted and enrols nobody.
+func (r *WorkflowsResource) PostEvent(ctx context.Context, input *WorkflowEventInput) (*WorkflowEventResult, error) {
+	out := &WorkflowEventResult{}
+	if err := r.client.post(ctx, "/workflows/events", input, out); err != nil {
 		return nil, err
 	}
 	return out, nil

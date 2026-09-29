@@ -16,8 +16,11 @@ type EmailsResource struct {
 type EmailStatus string
 
 const (
-	EmailStatusQueued     EmailStatus = "queued"
-	EmailStatusSending    EmailStatus = "sending"
+	EmailStatusQueued  EmailStatus = "queued"
+	EmailStatusSending EmailStatus = "sending"
+	// EmailStatusDeferred: accepted by our MTA, temporarily refused by the
+	// recipient's server (4xx); delivery is still being retried.
+	EmailStatusDeferred   EmailStatus = "deferred"
 	EmailStatusDelivered  EmailStatus = "delivered"
 	EmailStatusBounced    EmailStatus = "bounced"
 	EmailStatusComplained EmailStatus = "complained"
@@ -31,6 +34,7 @@ const (
 	EmailEventQueued       EmailEventType = "queued"
 	EmailEventSent         EmailEventType = "sent"
 	EmailEventDelivered    EmailEventType = "delivered"
+	EmailEventDeferred     EmailEventType = "deferred"
 	EmailEventBounced      EmailEventType = "bounced"
 	EmailEventSoftBounced  EmailEventType = "soft_bounced"
 	EmailEventOpened       EmailEventType = "opened"
@@ -45,6 +49,9 @@ type Attachment struct {
 	Filename    string `json:"filename"`
 	Content     string `json:"content"`
 	ContentType string `json:"content_type,omitempty"`
+	// ContentID makes the attachment an inline image: reference it from the
+	// HTML as <img src="cid:ContentID">. No angle brackets.
+	ContentID string `json:"content_id,omitempty"`
 }
 
 // SendEmailTracking lets callers override per-send the domain-level
@@ -73,10 +80,17 @@ type SendEmailInput struct {
 	Variables      map[string]string `json:"variables,omitempty"`
 	// Append a one-click List-Unsubscribe header.
 	Unsubscribe *bool `json:"unsubscribe,omitempty"`
+	// Signature controls whether the sending mailbox's stored signature is
+	// appended: "auto" (the default when empty) appends it when From resolves
+	// to a mailbox on the account that has one, and changes nothing otherwise;
+	// "none" suppresses it. Place it yourself with a {{signature}} tag in the
+	// body or template and it is substituted there instead of appended.
+	Signature string `json:"signature,omitempty"` // "auto" | "none"
 	// Per-send override of the domain-level open/click tracking defaults.
 	Tracking *SendEmailTracking `json:"tracking,omitempty"`
-	// Coalescing window for IdempotencyKey in hours (1–72). Defaults to
-	// the server-side window (24h) when unset.
+	// Deprecated: accepted but ignored. An IdempotencyKey is honoured for as
+	// long as the original email survives the team's log retention (14–90
+	// days, or indefinitely), not for a fixed window.
 	IdempotencyWindowHours *int `json:"idempotency_window_hours,omitempty"`
 }
 
@@ -85,36 +99,100 @@ type BatchSendInput struct {
 	Emails []SendEmailInput `json:"emails"`
 }
 
+// SendEmailResponse is the result of Emails.Send.
+type SendEmailResponse struct {
+	ID string `json:"id"`
+	// Replayed is true when the request's idempotency key matched an earlier
+	// send. Nothing was sent this time; ID is the original email's.
+	Replayed bool `json:"replayed,omitempty"`
+	// TestMode is true when the request was authenticated by a test-mode
+	// (sk_test_) key: the email was recorded but never handed to an MTA.
+	TestMode bool `json:"test_mode,omitempty"`
+}
+
+// BatchSendResult is one element of a batch send, in request order. Exactly
+// one of ID and Error is set.
+type BatchSendResult struct {
+	ID    string `json:"id,omitempty"`
+	Error string `json:"error,omitempty"`
+	// Code is the machine-readable reason an element was refused, when the
+	// API gives one (e.g. "daily_limit_exceeded").
+	Code string `json:"code,omitempty"`
+	// Replayed has the same meaning as SendEmailResponse.Replayed.
+	Replayed bool `json:"replayed,omitempty"`
+}
+
 // BatchSendResponse wraps the batch send result.
 type BatchSendResponse struct {
-	Data []IDResponse `json:"data"`
+	Data []BatchSendResult `json:"data"`
 }
 
 // EmailEvent is a single entry in an email's event history.
 type EmailEvent struct {
-	Type      EmailEventType `json:"type"`
-	Timestamp string         `json:"timestamp"`
+	ID           int            `json:"id"`
+	EmailID      int            `json:"emailId"`
+	EventType    EmailEventType `json:"eventType"`
+	Metadata     map[string]any `json:"metadata"`
+	GeoCountry   *string        `json:"geoCountry"`
+	GeoRegion    *string        `json:"geoRegion"`
+	GeoCity      *string        `json:"geoCity"`
+	UAClientName *string        `json:"uaClientName"`
+	UAClientType *string        `json:"uaClientType"`
+	UAOS         *string        `json:"uaOs"`
+	UADeviceType *string        `json:"uaDeviceType"`
+	IsPrefetch   bool           `json:"isPrefetch"`
+	CreatedAt    string         `json:"createdAt"`
+}
+
+// EmailAttachmentInfo is attachment metadata on a stored email; the content
+// itself is never returned.
+type EmailAttachmentInfo struct {
+	Filename    string  `json:"filename"`
+	ContentType *string `json:"content_type"`
+	Size        int     `json:"size"`
 }
 
 // Email is a sent-email record returned by the API.
+//
+// ID is the numeric internal id. Every email method takes the PublicID
+// (`em_…`); passing the numeric ID returns 404.
 type Email struct {
-	ID        string       `json:"id"`
-	PublicID  string       `json:"publicId"`
-	From      string       `json:"from"`
-	To        []string     `json:"to"`
-	Subject   string       `json:"subject"`
-	Status    EmailStatus  `json:"status"`
-	CreatedAt string       `json:"createdAt"`
-	SentAt    string       `json:"sentAt,omitempty"`
-	Events    []EmailEvent `json:"events,omitempty"`
+	ID                 int                   `json:"id"`
+	PublicID           string                `json:"publicId"`
+	FromAddress        string                `json:"fromAddress"`
+	FromName           *string               `json:"fromName"`
+	ToAddresses        []string              `json:"toAddresses"`
+	CcAddresses        []string              `json:"ccAddresses"`
+	BccAddresses       []string              `json:"bccAddresses"`
+	ReplyTo            []string              `json:"replyTo"`
+	Subject            string                `json:"subject"`
+	HTMLBody           *string               `json:"htmlBody,omitempty"`
+	TextBody           *string               `json:"textBody,omitempty"`
+	Headers            map[string]string     `json:"headers"`
+	Tags               []string              `json:"tags"`
+	Attachments        []EmailAttachmentInfo `json:"attachments,omitempty"`
+	Status             EmailStatus           `json:"status"`
+	TestMode           bool                  `json:"testMode"`
+	RecipientProvider  *string               `json:"recipientProvider"`
+	UnsubscribeEnabled bool                  `json:"unsubscribeEnabled"`
+	SpamScore          *string               `json:"spamScore"`
+	// SpamWarnings are the spam-check rules that scored at send time.
+	SpamWarnings []SpamSymbol `json:"spamWarnings"`
+	// Events is set by Emails.Get only.
+	Events      []EmailEvent `json:"events,omitempty"`
+	ScheduledAt *string      `json:"scheduledAt"`
+	SentAt      *string      `json:"sentAt"`
+	CreatedAt   string       `json:"createdAt"`
 }
 
-// EmailInsightWarning is a potential deliverability warning surfaced for an
-// email.
+// EmailInsightWarning is a potential deliverability problem found in an
+// email's content or sending setup.
 type EmailInsightWarning struct {
-	Type     string `json:"type"`
+	// Code is stable, e.g. missing_text_body, html_too_large,
+	// noreply_sender, link_domain_mismatch, missing_dmarc.
+	Code     string `json:"code"`
 	Message  string `json:"message"`
-	Severity string `json:"severity"` // low | medium | high
+	Severity string `json:"severity"` // warning | info
 }
 
 // ListEmailsParams is the query set for GET /emails.
@@ -127,6 +205,14 @@ type ListEmailsParams struct {
 	DateTo   string
 	To       string
 	Tag      string
+	// From and Subject filter by sender address and subject text.
+	From    string
+	Subject string
+	// Provider (e.g. gmail), Country (ISO code) and Device filter on the
+	// recipient's mailbox provider and on where/how the email was opened.
+	Provider string
+	Country  string
+	Device   string
 }
 
 func (p *ListEmailsParams) values() url.Values {
@@ -158,6 +244,14 @@ func (p *ListEmailsParams) values() url.Values {
 	if p.Tag != "" {
 		v.Set("tag", p.Tag)
 	}
+	for k, val := range map[string]string{
+		"from": p.From, "subject": p.Subject, "provider": p.Provider,
+		"country": p.Country, "device": p.Device,
+	} {
+		if val != "" {
+			v.Set(k, val)
+		}
+	}
 	return v
 }
 
@@ -178,8 +272,12 @@ type EmailInsightsResponse struct {
 }
 
 // Send dispatches a single transactional email.
-func (r *EmailsResource) Send(ctx context.Context, input *SendEmailInput) (*IDResponse, error) {
-	out := &IDResponse{}
+//
+// Reusing an IdempotencyKey with the same input returns the original email
+// with Replayed set. Reusing it with different input fails with a 422
+// *Error, since that would otherwise report a send that never happened.
+func (r *EmailsResource) Send(ctx context.Context, input *SendEmailInput) (*SendEmailResponse, error) {
+	out := &SendEmailResponse{}
 	if err := r.client.post(ctx, "/emails", input, out); err != nil {
 		return nil, err
 	}
@@ -247,6 +345,85 @@ func (r *EmailsResource) GetEvents(ctx context.Context, id string) (*EmailEvents
 func (r *EmailsResource) GetInsights(ctx context.Context, id string) (*EmailInsightsResponse, error) {
 	out := &EmailInsightsResponse{}
 	if err := r.client.get(ctx, fmt.Sprintf("/emails/%s/insights", url.PathEscape(id)), nil, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// SpamSymbol is one rspamd rule that added to a spam score. Only rules with a
+// positive score are returned, highest first.
+type SpamSymbol struct {
+	Name        string  `json:"name"`
+	Score       float64 `json:"score"`
+	Description string  `json:"description,omitempty"`
+}
+
+// SpamCheckResult is the rspamd verdict for a message.
+type SpamCheckResult struct {
+	Score float64 `json:"score"`
+	// Action is rspamd's verdict: no_action | greylist | add_header |
+	// rewrite_subject | soft_reject | reject.
+	Action  string       `json:"action"`
+	Symbols []SpamSymbol `json:"symbols"`
+	// Skipped is true when the spam checker was unreachable and a clean
+	// default was returned instead of a real verdict.
+	Skipped bool `json:"skipped"`
+}
+
+// SpamPreviewInput is the payload for POST /emails/spam-preview.
+type SpamPreviewInput struct {
+	From    string   `json:"from"`
+	To      []string `json:"to"` // 1–5 addresses
+	Subject string   `json:"subject"`
+	Html    string   `json:"html,omitempty"`
+	Text    string   `json:"text,omitempty"`
+}
+
+// PreviewEmailInput is the payload for POST /emails/preview. Either a Subject
+// plus Html/Text, or a TemplateID (with Variables) that supplies them.
+type PreviewEmailInput struct {
+	From       string            `json:"from"`
+	To         []string          `json:"to"` // 1–5 addresses
+	Subject    string            `json:"subject,omitempty"`
+	Html       string            `json:"html,omitempty"`
+	Text       string            `json:"text,omitempty"`
+	TemplateID string            `json:"template_id,omitempty"`
+	Variables  map[string]string `json:"variables,omitempty"`
+}
+
+// EmailPreviewSize is the rendered body size in bytes.
+type EmailPreviewSize struct {
+	HTMLBytes int `json:"html_bytes"`
+	TextBytes int `json:"text_bytes"`
+}
+
+// EmailPreview is the result of Emails.Preview: the rendered message, its
+// size, the spam verdict and deliverability warnings. Nothing is sent or
+// stored.
+type EmailPreview struct {
+	RenderedSubject string                `json:"rendered_subject"`
+	RenderedHTML    *string               `json:"rendered_html"`
+	RenderedText    *string               `json:"rendered_text"`
+	Size            EmailPreviewSize      `json:"size"`
+	Spam            SpamCheckResult       `json:"spam"`
+	Warnings        []EmailInsightWarning `json:"warnings"`
+}
+
+// Preview renders an email (or a template with variables), measures it, runs
+// the spam check and returns deliverability warnings, without sending
+// anything.
+func (r *EmailsResource) Preview(ctx context.Context, input *PreviewEmailInput) (*EmailPreview, error) {
+	out := &EmailPreview{}
+	if err := r.client.post(ctx, "/emails/preview", input, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// SpamPreview runs the spam check on a message without sending it.
+func (r *EmailsResource) SpamPreview(ctx context.Context, input *SpamPreviewInput) (*SpamCheckResult, error) {
+	out := &SpamCheckResult{}
+	if err := r.client.post(ctx, "/emails/spam-preview", input, out); err != nil {
 		return nil, err
 	}
 	return out, nil

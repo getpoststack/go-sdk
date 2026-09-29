@@ -50,6 +50,10 @@ type CreateAPIKeyInput struct {
 	Permission APIKeyPermission `json:"permission"`
 	Mode       APIKeyMode       `json:"mode,omitempty"`
 	DomainID   string           `json:"domain_id,omitempty"`
+	// AllowFullAccess must be true to mint a full_access key when the
+	// calling key is itself full_access (it guards against runaway
+	// delegation). Ignored for dashboard sessions.
+	AllowFullAccess bool `json:"allow_full_access,omitempty"`
 }
 
 // APIKeyListResponse wraps the list-keys result.
@@ -66,10 +70,10 @@ func (r *APIKeysResource) Create(ctx context.Context, input *CreateAPIKeyInput) 
 	return out, nil
 }
 
-// List returns all API keys for the team.
-func (r *APIKeysResource) List(ctx context.Context, params *ListParams) (*APIKeyListResponse, error) {
+// List returns every API key on the team. The endpoint does not paginate.
+func (r *APIKeysResource) List(ctx context.Context) (*APIKeyListResponse, error) {
 	out := &APIKeyListResponse{}
-	if err := r.client.get(ctx, "/api-keys", listParamsValues(params), out); err != nil {
+	if err := r.client.get(ctx, "/api-keys", nil, out); err != nil {
 		return nil, err
 	}
 	return out, nil

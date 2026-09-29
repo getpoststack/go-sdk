@@ -53,7 +53,8 @@ func WithUserAgent(ua string) ClientOption {
 }
 
 // WithMaxRetries overrides the default retry count (3) for transient
-// failures: network errors, HTTP 408, 429, and 5xx. The total number of
+// failures: network errors, HTTP 408, 5xx, and 429 rate limits (a 429 that
+// carries Retry-After; quota 429s are never retried). The total number of
 // requests is maxRetries + 1. Set to 0 to disable retries.
 func WithMaxRetries(n int) ClientOption {
 	return func(c *clientConfig) {

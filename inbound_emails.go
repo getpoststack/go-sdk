@@ -20,11 +20,16 @@ type InboundSpamVerdict string
 
 // InboundEmail is a message received on one of your verified domains.
 type InboundEmail struct {
-	ID          int                `json:"id"`
-	DomainID    *int               `json:"domainId"`
-	FromAddress string             `json:"fromAddress"`
-	FromName    *string            `json:"fromName"`
-	ToAddress   string             `json:"toAddress"`
+	ID          int     `json:"id"`
+	DomainID    *int    `json:"domainId"`
+	FromAddress string  `json:"fromAddress"`
+	FromName    *string `json:"fromName"`
+	ToAddress   string  `json:"toAddress"`
+	// ToAddresses is everyone on the message's To header; nil on messages
+	// received before the field existed.
+	ToAddresses []InboundAddress `json:"toAddresses"`
+	// CcAddresses is everyone on the message's Cc header; nil when there was none.
+	CcAddresses []InboundAddress   `json:"ccAddresses"`
 	MessageID   *string            `json:"messageId"`
 	Subject     *string            `json:"subject"`
 	HTMLBody    *string            `json:"htmlBody"`
@@ -36,6 +41,12 @@ type InboundEmail struct {
 	SpamVerdict InboundSpamVerdict `json:"spamVerdict"`
 	// StrippedReply is the reply text with quoted history removed; nil when empty.
 	StrippedReply *string `json:"strippedReply"`
+}
+
+// InboundAddress is one parsed address from an inbound message header.
+type InboundAddress struct {
+	Address string  `json:"address"`
+	Name    *string `json:"name"`
 }
 
 // InboundAttachment is attachment metadata for an inbound email.
@@ -58,8 +69,12 @@ type ReplyInboundInput struct {
 
 // ForwardInboundInput is the payload for POST /inbound/:id/forward.
 type ForwardInboundInput struct {
-	From    string   `json:"from"`
-	To      []string `json:"to"`
+	From string   `json:"from"`
+	To   []string `json:"to"`
+	// CC and BCC are optional (up to 50 each). Suppressed addresses are
+	// dropped, as for To.
+	CC      []string `json:"cc,omitempty"`
+	BCC     []string `json:"bcc,omitempty"`
 	Message string   `json:"message,omitempty"`
 }
 

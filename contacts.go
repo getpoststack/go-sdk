@@ -13,14 +13,22 @@ type ContactsResource struct {
 }
 
 // Contact is a subscriber record.
+//
+// ID is the numeric internal id. Every contact method takes the PublicID
+// (`con_…`); passing the numeric ID returns 404.
 type Contact struct {
-	ID           string         `json:"id"`
+	ID           int            `json:"id"`
+	PublicID     string         `json:"publicId"`
 	Email        string         `json:"email"`
 	FirstName    string         `json:"firstName,omitempty"`
 	LastName     string         `json:"lastName,omitempty"`
 	Unsubscribed bool           `json:"unsubscribed"`
 	Properties   map[string]any `json:"properties,omitempty"`
-	CreatedAt    string         `json:"createdAt"`
+	// EngagementSegment is active, at_risk or dormant, recalculated daily.
+	EngagementSegment string  `json:"engagementSegment,omitempty"`
+	LastEngagedAt     *string `json:"lastEngagedAt,omitempty"`
+	CreatedAt         string  `json:"createdAt"`
+	UpdatedAt         string  `json:"updatedAt,omitempty"`
 }
 
 // CreateContactInput is the payload for POST /contacts.
@@ -40,33 +48,35 @@ type UpdateContactInput struct {
 	Properties   map[string]any `json:"properties,omitempty"`
 }
 
-// ImportContactInput is one row in a bulk import.
+// ImportContactInput is one row in a bulk import. Property values are
+// strings (at most 4096 characters each).
 type ImportContactInput struct {
-	Email        string         `json:"email"`
-	FirstName    string         `json:"first_name,omitempty"`
-	LastName     string         `json:"last_name,omitempty"`
-	Unsubscribed *bool          `json:"unsubscribed,omitempty"`
-	Properties   map[string]any `json:"properties,omitempty"`
+	Email      string            `json:"email"`
+	FirstName  string            `json:"first_name,omitempty"`
+	LastName   string            `json:"last_name,omitempty"`
+	Properties map[string]string `json:"properties,omitempty"`
 }
 
-// ImportContactsInput is the payload for POST /contacts/import.
+// ImportContactsInput is the payload for POST /contacts/import (1–10000
+// rows).
 type ImportContactsInput struct {
-	Contacts       []ImportContactInput `json:"contacts"`
-	UpdateExisting *bool                `json:"update_existing,omitempty"`
+	Contacts []ImportContactInput `json:"contacts"`
 }
 
-// ImportError reports a row-level import failure.
-type ImportError struct {
-	Email string `json:"email"`
-	Error string `json:"error"`
-}
-
-// ImportContactsResult summarizes a contact import.
+// ImportContactsResult summarizes a contact import. A row whose email
+// already exists is skipped, not updated. Errors holds one
+// "<email>: <reason>" line per row that failed.
 type ImportContactsResult struct {
-	Imported int           `json:"imported"`
-	Updated  int           `json:"updated"`
-	Skipped  int           `json:"skipped"`
-	Errors   []ImportError `json:"errors"`
+	Imported int      `json:"imported"`
+	Skipped  int      `json:"skipped"`
+	Errors   []string `json:"errors"`
+}
+
+// ExportContactsParams is the query set for GET /contacts/export.
+type ExportContactsParams struct {
+	// SegmentID (`seg_…`) restricts the export to one segment's members. An
+	// unknown id fails with 404 rather than exporting everyone.
+	SegmentID string
 }
 
 // ListContactsParams is the query set for GET /contacts.
@@ -75,6 +85,10 @@ type ListContactsParams struct {
 	PerPage   *int
 	Search    string
 	SegmentID string
+	// EngagementSegment filters by active, at_risk or dormant.
+	EngagementSegment string
+	// Unsubscribed filters by subscription state when set.
+	Unsubscribed *bool
 }
 
 func (p *ListContactsParams) values() url.Values {
@@ -93,6 +107,12 @@ func (p *ListContactsParams) values() url.Values {
 	}
 	if p.SegmentID != "" {
 		v.Set("segment_id", p.SegmentID)
+	}
+	if p.EngagementSegment != "" {
+		v.Set("engagement_segment", p.EngagementSegment)
+	}
+	if p.Unsubscribed != nil {
+		v.Set("unsubscribed", strconv.FormatBool(*p.Unsubscribed))
 	}
 	return v
 }
@@ -182,11 +202,18 @@ func (r *ContactsResource) Import(ctx context.Context, input *ImportContactsInpu
 	return out, nil
 }
 
-// ExportCSV streams the full contact list as a CSV string.
-func (r *ContactsResource) ExportCSV(ctx context.Context) (string, error) {
-	var out string
-	if err := r.client.get(ctx, "/contacts/export", nil, &out); err != nil {
+// ExportCSV returns the contact list as CSV text. Pass nil to export every
+// contact, or set SegmentID to export one segment.
+func (r *ContactsResource) ExportCSV(ctx context.Context, params *ExportContactsParams) (string, error) {
+	q := url.Values{}
+	if params != nil && params.SegmentID != "" {
+		q.Set("segment_id", params.SegmentID)
+	}
+	// Ask for the raw bytes whatever the Content-Type, so the CSV is never
+	// handed to the JSON decoder.
+	var out []byte
+	if err := r.client.get(ctx, "/contacts/export", q, &out); err != nil {
 		return "", err
 	}
-	return out, nil
+	return string(out), nil
 }

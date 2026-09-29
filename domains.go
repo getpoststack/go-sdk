@@ -73,6 +73,7 @@ type DNSRecord struct {
 // Domain is a sending-domain record.
 type Domain struct {
 	ID            int          `json:"id"`
+	PublicID      string       `json:"publicId"`
 	Name          string       `json:"name"`
 	Status        DomainStatus `json:"status"`
 	Region        Region       `json:"region"`
@@ -81,8 +82,14 @@ type Domain struct {
 	ClickTracking bool         `json:"clickTracking"`
 	CatchAll      bool         `json:"catchAll"`
 	TLSMode       TLSMode      `json:"tlsMode"`
-	VerifiedAt    string       `json:"verifiedAt,omitempty"`
-	CreatedAt     string       `json:"createdAt"`
+	// TrackingDomain is the custom open/click tracking host, if any.
+	TrackingDomain *string `json:"trackingDomain"`
+	InboundEnabled bool    `json:"inboundEnabled"`
+	// StreamPreference: any | transactional | marketing | notification.
+	StreamPreference string  `json:"streamPreference"`
+	BimiLogoURL      *string `json:"bimiLogoUrl"`
+	VerifiedAt       string  `json:"verifiedAt,omitempty"`
+	CreatedAt        string  `json:"createdAt"`
 }
 
 // CreateDomainInput is the payload for POST /domains.
@@ -100,53 +107,94 @@ type UpdateDomainInput struct {
 	OpenTracking  *bool   `json:"open_tracking,omitempty"`
 	ClickTracking *bool   `json:"click_tracking,omitempty"`
 	TLSMode       TLSMode `json:"tls_mode,omitempty"`
+	// TrackingDomain is a custom host for open/click tracking links.
+	TrackingDomain string `json:"tracking_domain,omitempty"`
+	InboundEnabled *bool  `json:"inbound_enabled,omitempty"`
+	CatchAll       *bool  `json:"catch_all,omitempty"`
+	// CatchAllMailboxID is the internal (numeric) id of the mailbox that
+	// receives catch-all mail; it must be an active mailbox on this domain.
+	CatchAllMailboxID *int `json:"catch_all_mailbox_id,omitempty"`
+	// StreamPreference: any | transactional | marketing | notification.
+	StreamPreference string `json:"stream_preference,omitempty"`
+	// BimiLogoURL is an https URL of the BIMI SVG logo.
+	BimiLogoURL string `json:"bimi_logo_url,omitempty"`
+	// Clear* send null, removing the tracking domain, catch-all mailbox or
+	// BIMI logo.
+	ClearTrackingDomain    bool `json:"-"`
+	ClearCatchAllMailboxID bool `json:"-"`
+	ClearBimiLogoURL       bool `json:"-"`
 }
 
-// DomainListResponse wraps a paginated domain collection.
+// MarshalJSON sends null for the Clear flags.
+func (in UpdateDomainInput) MarshalJSON() ([]byte, error) {
+	type plain UpdateDomainInput
+	return marshalWithNulls(plain(in), map[string]bool{
+		"tracking_domain":      in.ClearTrackingDomain,
+		"catch_all_mailbox_id": in.ClearCatchAllMailboxID,
+		"bimi_logo_url":        in.ClearBimiLogoURL,
+	})
+}
+
+// DomainListResponse is the result of GET /domains: every domain on the
+// team, unpaginated.
 type DomainListResponse struct {
-	Data []Domain       `json:"data"`
-	Meta PaginationMeta `json:"meta"`
+	Domains []Domain `json:"domains"`
 }
 
-// DmarcReport is a single parsed DMARC aggregate report.
+// domainEnvelope unwraps the API's `{ "domain": ... }` response shape.
+type domainEnvelope struct {
+	Domain Domain `json:"domain"`
+}
+
+// DmarcReport is a single received DMARC aggregate report.
 type DmarcReport struct {
-	ID             int    `json:"id"`
-	OrgName        string `json:"orgName"`
-	DateRangeBegin string `json:"dateRangeBegin"`
-	DateRangeEnd   string `json:"dateRangeEnd"`
-	TotalCount     int    `json:"totalCount"`
-	PassCount      int    `json:"passCount"`
-	FailCount      int    `json:"failCount"`
+	ID              int            `json:"id"`
+	ReportID        string         `json:"reportId"`
+	OrgName         string         `json:"orgName"`
+	Email           *string        `json:"email"`
+	DateRangeStart  *string        `json:"dateRangeStart"`
+	DateRangeEnd    *string        `json:"dateRangeEnd"`
+	Domain          string         `json:"domain"`
+	PolicyPublished map[string]any `json:"policyPublished"`
+	Status          string         `json:"status"`
+	CreatedAt       string         `json:"createdAt"`
+}
+
+// DmarcTotals are the message counts over a DMARC stats window.
+type DmarcTotals struct {
+	TotalMessages int `json:"totalMessages"`
+	Passed        int `json:"passed"`
+	SPFPassed     int `json:"spfPassed"`
+	DKIMPassed    int `json:"dkimPassed"`
 }
 
 // DmarcDailyStat is a per-day DMARC pass/fail count.
 type DmarcDailyStat struct {
-	Date string `json:"date"`
-	Pass int    `json:"pass"`
-	Fail int    `json:"fail"`
+	Date   string `json:"date"`
+	Total  int    `json:"total"`
+	Passed int    `json:"passed"`
+	Failed int    `json:"failed"`
 }
 
 // DmarcStats aggregates DMARC counts over a time window.
 type DmarcStats struct {
-	TotalMessages  int              `json:"totalMessages"`
-	PassRate       float64          `json:"passRate"`
-	FailedMessages int              `json:"failedMessages"`
-	DailyStats     []DmarcDailyStat `json:"dailyStats"`
+	Totals DmarcTotals      `json:"totals"`
+	Daily  []DmarcDailyStat `json:"daily"`
 }
 
 // DmarcSource summarizes DMARC results per sending source IP.
 type DmarcSource struct {
-	SourceIP  string `json:"sourceIp"`
-	OrgName   string `json:"orgName,omitempty"`
-	Count     int    `json:"count"`
-	PassCount int    `json:"passCount"`
-	FailCount int    `json:"failCount"`
+	SourceIP string `json:"sourceIp"`
+	Total    int    `json:"total"`
+	Passed   int    `json:"passed"`
+	Failed   int    `json:"failed"`
 }
 
-// DmarcReportListResponse wraps paginated DMARC reports.
+// DmarcReportListResponse is a page of DMARC reports. Note the keys:
+// `reports` and `pagination`, not `data` and `meta`.
 type DmarcReportListResponse struct {
-	Data []DmarcReport  `json:"data"`
-	Meta PaginationMeta `json:"meta"`
+	Reports    []DmarcReport  `json:"reports"`
+	Pagination PaginationMeta `json:"pagination"`
 }
 
 // DmarcSourcesResponse wraps the list of DMARC sources.
@@ -170,17 +218,17 @@ func listParamsValues(p *ListParams) url.Values {
 
 // Create registers a new sending domain.
 func (r *DomainsResource) Create(ctx context.Context, input *CreateDomainInput) (*Domain, error) {
-	out := &Domain{}
+	out := &domainEnvelope{}
 	if err := r.client.post(ctx, "/domains", input, out); err != nil {
 		return nil, err
 	}
-	return out, nil
+	return &out.Domain, nil
 }
 
-// List returns all domains visible to the API key.
-func (r *DomainsResource) List(ctx context.Context, params *ListParams) (*DomainListResponse, error) {
+// List returns every domain on the team. The endpoint does not paginate.
+func (r *DomainsResource) List(ctx context.Context) (*DomainListResponse, error) {
 	out := &DomainListResponse{}
-	if err := r.client.get(ctx, "/domains", listParamsValues(params), out); err != nil {
+	if err := r.client.get(ctx, "/domains", nil, out); err != nil {
 		return nil, err
 	}
 	return out, nil
@@ -188,29 +236,30 @@ func (r *DomainsResource) List(ctx context.Context, params *ListParams) (*Domain
 
 // Get fetches a single domain.
 func (r *DomainsResource) Get(ctx context.Context, id int) (*Domain, error) {
-	out := &Domain{}
+	out := &domainEnvelope{}
 	if err := r.client.get(ctx, fmt.Sprintf("/domains/%d", id), nil, out); err != nil {
 		return nil, err
 	}
-	return out, nil
+	return &out.Domain, nil
 }
 
-// Verify triggers a DNS verification check against the domain.
+// Verify queues a DNS verification check against the domain and returns the
+// domain as it stands; poll Get for the outcome.
 func (r *DomainsResource) Verify(ctx context.Context, id int) (*Domain, error) {
-	out := &Domain{}
+	out := &domainEnvelope{}
 	if err := r.client.post(ctx, fmt.Sprintf("/domains/%d/verify", id), nil, out); err != nil {
 		return nil, err
 	}
-	return out, nil
+	return &out.Domain, nil
 }
 
 // Update modifies a domain's settings.
 func (r *DomainsResource) Update(ctx context.Context, id int, input *UpdateDomainInput) (*Domain, error) {
-	out := &Domain{}
+	out := &domainEnvelope{}
 	if err := r.client.patch(ctx, fmt.Sprintf("/domains/%d", id), input, out); err != nil {
 		return nil, err
 	}
-	return out, nil
+	return &out.Domain, nil
 }
 
 // Delete removes a domain.
@@ -241,10 +290,20 @@ func (r *DomainsResource) UnassignIP(ctx context.Context, id int) (*SuccessRespo
 	return out, nil
 }
 
-// GetDmarcReports lists DMARC aggregate reports for the domain.
+// GetDmarcReports lists DMARC aggregate reports for the domain, newest
+// first. This endpoint reads its page size from `perPage` (not `per_page`).
 func (r *DomainsResource) GetDmarcReports(ctx context.Context, id int, params *ListParams) (*DmarcReportListResponse, error) {
+	q := url.Values{}
+	if params != nil {
+		if params.Page != nil {
+			q.Set("page", strconv.Itoa(*params.Page))
+		}
+		if params.PerPage != nil {
+			q.Set("perPage", strconv.Itoa(*params.PerPage))
+		}
+	}
 	out := &DmarcReportListResponse{}
-	if err := r.client.get(ctx, fmt.Sprintf("/domains/%d/dmarc/reports", id), listParamsValues(params), out); err != nil {
+	if err := r.client.get(ctx, fmt.Sprintf("/domains/%d/dmarc/reports", id), q, out); err != nil {
 		return nil, err
 	}
 	return out, nil
@@ -272,6 +331,151 @@ func (r *DomainsResource) GetDmarcSources(ctx context.Context, id int, days *int
 	}
 	out := &DmarcSourcesResponse{}
 	if err := r.client.get(ctx, fmt.Sprintf("/domains/%d/dmarc/sources", id), q, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// DkimRotationState is where a DKIM key rotation stands.
+type DkimRotationState string
+
+const (
+	DkimRotationIdle       DkimRotationState = "idle"
+	DkimRotationPendingDNS DkimRotationState = "pending_dns"
+	DkimRotationReady      DkimRotationState = "ready"
+	DkimRotationRetiring   DkimRotationState = "retiring"
+)
+
+// DkimRotation is a domain's DKIM key-rotation status. Rotation runs in
+// three phases under a NEW selector: stage the key (publish
+// PendingRecordName/PendingRecordValue as a TXT record), cut over once the
+// record is seen, then keep the old record published until RetireAfter.
+type DkimRotation struct {
+	DomainID int               `json:"domainId"`
+	State    DkimRotationState `json:"state"`
+	// ActiveSelector is the selector currently signing outbound mail.
+	ActiveSelector     *string `json:"activeSelector"`
+	PendingSelector    *string `json:"pendingSelector"`
+	PendingPublicKey   *string `json:"pendingPublicKey"`
+	PendingRecordName  *string `json:"pendingRecordName"`
+	PendingRecordValue *string `json:"pendingRecordValue"`
+	StartedAt          *string `json:"startedAt"`
+	// PublishedAt is when the new record was first observed published.
+	PublishedAt *string `json:"publishedAt"`
+	// ActivatesAfter is the earliest automatic cutover; nil until the
+	// record has been seen.
+	ActivatesAfter  *string `json:"activatesAfter"`
+	RetiredSelector *string `json:"retiredSelector"`
+	// RetireAfter: keep the outgoing record published until this time.
+	RetireAfter *string `json:"retireAfter"`
+}
+
+type dkimRotationEnvelope struct {
+	Rotation DkimRotation `json:"rotation"`
+}
+
+// ActivateDkimRotationParams tunes ActivateDkimRotation.
+type ActivateDkimRotationParams struct {
+	// Force skips the propagation dwell only. The DNS check that the new key
+	// is actually published is never skipped.
+	Force bool
+}
+
+// StartDkimRotation stages a new DKIM key under a new selector and returns
+// the TXT record to publish. Signing keeps using the current key until the
+// rotation is activated.
+func (r *DomainsResource) StartDkimRotation(ctx context.Context, id int) (*DkimRotation, error) {
+	out := &dkimRotationEnvelope{}
+	if err := r.client.post(ctx, fmt.Sprintf("/domains/%d/dkim/rotate", id), nil, out); err != nil {
+		return nil, err
+	}
+	return &out.Rotation, nil
+}
+
+// ActivateDkimRotation cuts signing over to the staged key once its record
+// is published. params may be nil.
+func (r *DomainsResource) ActivateDkimRotation(ctx context.Context, id int, params *ActivateDkimRotationParams) (*DkimRotation, error) {
+	path := fmt.Sprintf("/domains/%d/dkim/rotate/activate", id)
+	if params != nil && params.Force {
+		path += "?force=true"
+	}
+	out := &dkimRotationEnvelope{}
+	if err := r.client.post(ctx, path, nil, out); err != nil {
+		return nil, err
+	}
+	return &out.Rotation, nil
+}
+
+// CancelDkimRotation discards a staged key that has not been activated.
+func (r *DomainsResource) CancelDkimRotation(ctx context.Context, id int) (*DkimRotation, error) {
+	out := &dkimRotationEnvelope{}
+	if err := r.client.delete(ctx, fmt.Sprintf("/domains/%d/dkim/rotate", id), out); err != nil {
+		return nil, err
+	}
+	return &out.Rotation, nil
+}
+
+// InboxPlacementTotals is the domain-wide delivery outcome over the window.
+type InboxPlacementTotals struct {
+	Sent       int `json:"sent"`
+	Accepted   int `json:"accepted"`
+	Deferred   int `json:"deferred"`
+	Bounced    int `json:"bounced"`
+	Complained int `json:"complained"`
+	// Rates are 0–1, nil when nothing was sent.
+	AcceptanceRate *float64 `json:"acceptanceRate"`
+	ComplaintRate  *float64 `json:"complaintRate"`
+	AvgSpamScore   *float64 `json:"avgSpamScore"`
+}
+
+// InboxPlacementSignal is one recurring failure shape: what receivers said,
+// grouped by provider and reason.
+type InboxPlacementSignal struct {
+	// Bucket: throttled | reputation_block | authentication | content |
+	// policy | recipient | infrastructure | unknown.
+	Bucket string `json:"bucket"`
+	// Ownership: sender | recipient | unknown.
+	Ownership string `json:"ownership"`
+	Provider  string `json:"provider"`
+	// Code is the enhanced status code the receiver sent, e.g. "4.7.28".
+	Code *string `json:"code"`
+	// Message is the receiver's own (truncated) diagnostic text.
+	Message    *string `json:"message"`
+	Messages   int     `json:"messages"`
+	LastSeenAt string  `json:"lastSeenAt"`
+}
+
+// InboxPlacementProvider is the outcome at one mailbox provider.
+type InboxPlacementProvider struct {
+	Provider       string   `json:"provider"`
+	Sent           int      `json:"sent"`
+	Accepted       int      `json:"accepted"`
+	Deferred       int      `json:"deferred"`
+	Bounced        int      `json:"bounced"`
+	Complained     int      `json:"complained"`
+	AcceptanceRate *float64 `json:"acceptanceRate"`
+}
+
+// InboxPlacement is the result of GetInboxPlacement.
+type InboxPlacement struct {
+	WindowDays int                  `json:"windowDays"`
+	Totals     InboxPlacementTotals `json:"totals"`
+	// SenderSignals are failures the sender can act on, worst first.
+	SenderSignals []InboxPlacementSignal `json:"senderSignals"`
+	// RecipientSignals are recipient-side failures, worst first.
+	RecipientSignals []InboxPlacementSignal   `json:"recipientSignals"`
+	Providers        []InboxPlacementProvider `json:"providers"`
+}
+
+// GetInboxPlacement summarises how receivers treated the domain's mail over
+// the last days (1–90; nil for the server default of 30).
+func (r *DomainsResource) GetInboxPlacement(ctx context.Context, id int, days *int) (*InboxPlacement, error) {
+	q := url.Values{}
+	if days != nil {
+		q.Set("days", strconv.Itoa(*days))
+	}
+	out := &InboxPlacement{}
+	if err := r.client.get(ctx, fmt.Sprintf("/domains/%d/placement", id), q, out); err != nil {
 		return nil, err
 	}
 	return out, nil

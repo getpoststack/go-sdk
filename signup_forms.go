@@ -23,11 +23,13 @@ const (
 
 // SignupFormField is one field on a signup form.
 type SignupFormField struct {
-	Name     string              `json:"name"`
-	Type     SignupFormFieldType `json:"type"`
-	Label    string              `json:"label"`
-	Required *bool               `json:"required,omitempty"`
-	Options  []string            `json:"options,omitempty"`
+	Name  string              `json:"name"`
+	Type  SignupFormFieldType `json:"type"`
+	Label string              `json:"label"`
+	// Required is always sent; the API rejects a field without it.
+	Required    bool     `json:"required"`
+	Placeholder string   `json:"placeholder,omitempty"`
+	Options     []string `json:"options,omitempty"`
 }
 
 // SignupForm is a hosted contact-capture form.
@@ -48,9 +50,10 @@ type SignupForm struct {
 
 // CreateSignupFormInput is the payload for POST /signup-forms.
 type CreateSignupFormInput struct {
-	Name           string            `json:"name"`
-	SegmentID      *int              `json:"segment_id,omitempty"`
-	TopicID        *int              `json:"topic_id,omitempty"`
+	Name string `json:"name"`
+	// SegmentID / TopicID are publicIds ("seg_…" / "top_…").
+	SegmentID      string            `json:"segment_id,omitempty"`
+	TopicID        string            `json:"topic_id,omitempty"`
 	Fields         []SignupFormField `json:"fields,omitempty"`
 	SuccessMessage string            `json:"success_message,omitempty"`
 	RedirectURL    string            `json:"redirect_url,omitempty"`
@@ -58,13 +61,29 @@ type CreateSignupFormInput struct {
 
 // UpdateSignupFormInput is the payload for PATCH /signup-forms/:id.
 type UpdateSignupFormInput struct {
-	Name           string            `json:"name,omitempty"`
-	SegmentID      *int              `json:"segment_id,omitempty"`
-	TopicID        *int              `json:"topic_id,omitempty"`
+	Name string `json:"name,omitempty"`
+	// SegmentID / TopicID are publicIds ("seg_…" / "top_…").
+	SegmentID      string            `json:"segment_id,omitempty"`
+	TopicID        string            `json:"topic_id,omitempty"`
 	Fields         []SignupFormField `json:"fields,omitempty"`
 	SuccessMessage string            `json:"success_message,omitempty"`
 	RedirectURL    *string           `json:"redirect_url,omitempty"`
 	Active         *bool             `json:"active,omitempty"`
+	// ClearSegment / ClearTopic / ClearRedirectURL send null, detaching the
+	// segment or topic or removing the redirect.
+	ClearSegment     bool `json:"-"`
+	ClearTopic       bool `json:"-"`
+	ClearRedirectURL bool `json:"-"`
+}
+
+// MarshalJSON sends null for the Clear flags.
+func (in UpdateSignupFormInput) MarshalJSON() ([]byte, error) {
+	type plain UpdateSignupFormInput
+	return marshalWithNulls(plain(in), map[string]bool{
+		"segment_id":   in.ClearSegment,
+		"topic_id":     in.ClearTopic,
+		"redirect_url": in.ClearRedirectURL,
+	})
 }
 
 // SubmitSignupFormInput is the payload for POST /signup-forms/:id/submit.

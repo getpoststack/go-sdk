@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -152,17 +153,22 @@ func TestJSONBody(t *testing.T) {
 			t.Fatalf("decode body: %v", err)
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"id":1,"name":"example.com","status":"pending","region":"eu-west-1","dnsRecords":[],"openTracking":true,"clickTracking":true,"catchAll":false,"tlsMode":"opportunistic","createdAt":"2026-01-01T00:00:00Z"}`))
+		_, _ = w.Write([]byte(`{"domain":{"id":1,"publicId":"dom_1","name":"example.com","status":"pending","region":"eu-west-1","dnsRecords":[],"openTracking":true,"clickTracking":true,"catchAll":false,"tlsMode":"opportunistic","createdAt":"2026-01-01T00:00:00Z"}}`))
 	}))
 	defer srv.Close()
 
 	c := newTestClient(t, srv)
-	_, err := c.Domains.Create(context.Background(), &CreateDomainInput{
+	d, err := c.Domains.Create(context.Background(), &CreateDomainInput{
 		Name:   "example.com",
 		Region: RegionEUWest1,
 	})
 	if err != nil {
 		t.Fatalf("Create: %v", err)
+	}
+	// The API wraps the domain in {"domain": ...}; decoding the body straight
+	// into Domain left every field zero.
+	if d.ID != 1 || d.Name != "example.com" || d.PublicID != "dom_1" {
+		t.Errorf("Create: domain not unwrapped, got %+v", d)
 	}
 	if gotBody["name"] != "example.com" {
 		t.Errorf("body.name: want example.com, got %v", gotBody["name"])
@@ -172,26 +178,143 @@ func TestJSONBody(t *testing.T) {
 	}
 }
 
+// TestRotateSecretSendsGraceHours verifies the rotation grace window reaches
+// the wire, including the one value that matters most: 0, the immediate
+// cutover you ask for when the old secret has leaked. A `*int` is used
+// precisely so 0 survives `omitempty` — a plain int would be dropped and
+// silently turn a leak response into a 24h window in which the compromised
+// secret still verifies.
+func TestRotateSecretSendsGraceHours(t *testing.T) {
+	var gotBody map[string]any
+	var gotContentType string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotContentType = r.Header.Get("Content-Type")
+		if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
+			t.Fatalf("decode body: %v", err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"webhook":{"id":17,"url":"https://x.test","events":[],"active":true,"createdAt":"2026-01-01T00:00:00Z","secretRotatedAt":"2026-01-02T00:00:00Z","previousSecretExpiresAt":null},"signingSecret":"whsec_new"}`))
+	}))
+	defer srv.Close()
+
+	c := newTestClient(t, srv)
+	res, err := c.Webhooks.RotateSecret(context.Background(), 17, &RotateWebhookSecretInput{
+		GraceHours: IntPtr(0),
+	})
+	if err != nil {
+		t.Fatalf("RotateSecret: %v", err)
+	}
+	if gotContentType != "application/json" {
+		t.Errorf("Content-Type: want application/json, got %q", gotContentType)
+	}
+	grace, ok := gotBody["graceHours"]
+	if !ok {
+		t.Fatalf("body missing graceHours: %v", gotBody)
+	}
+	if grace != float64(0) {
+		t.Errorf("body.graceHours: want 0, got %v", grace)
+	}
+	if res.SigningSecret != "whsec_new" {
+		t.Errorf("SigningSecret: want whsec_new, got %q", res.SigningSecret)
+	}
+	if res.Webhook.SecretRotatedAt == nil || *res.Webhook.SecretRotatedAt != "2026-01-02T00:00:00Z" {
+		t.Errorf("SecretRotatedAt not decoded: %v", res.Webhook.SecretRotatedAt)
+	}
+	if res.Webhook.PreviousSecretExpiresAt != nil {
+		t.Errorf("PreviousSecretExpiresAt: want nil for an immediate cutover, got %v", *res.Webhook.PreviousSecretExpiresAt)
+	}
+}
+
+// TestRotateSecretNilInputSendsNoBody pins the bodyless POST. A typed nil
+// *RotateWebhookSecretInput handed straight to the marshaller becomes a
+// literal `null` body with a JSON content type, which the endpoint's validator
+// rejects — so the nil case must produce no body at all and let the server
+// apply its default window.
+func TestRotateSecretNilInputSendsNoBody(t *testing.T) {
+	var gotContentType string
+	var gotBody []byte
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotContentType = r.Header.Get("Content-Type")
+		gotBody, _ = io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"webhook":{"id":17,"url":"https://x.test","events":[],"active":true,"createdAt":"2026-01-01T00:00:00Z"},"signingSecret":"whsec_new"}`))
+	}))
+	defer srv.Close()
+
+	c := newTestClient(t, srv)
+	if _, err := c.Webhooks.RotateSecret(context.Background(), 17, nil); err != nil {
+		t.Fatalf("RotateSecret: %v", err)
+	}
+	if len(gotBody) != 0 {
+		t.Errorf("body: want empty, got %q", gotBody)
+	}
+	if gotContentType != "" {
+		t.Errorf("Content-Type: want unset for a bodyless POST, got %q", gotContentType)
+	}
+}
+
+// TestUpdateMailboxForwardingBody verifies the auto-forward fields serialize,
+// and in particular that clearing the destination survives `omitempty`: an
+// empty *string is the only way to turn forwarding off, so it must be sent
+// rather than dropped.
+func TestUpdateMailboxForwardingBody(t *testing.T) {
+	var gotBody map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
+			t.Fatalf("decode body: %v", err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"mailbox":{"id":1,"publicId":"mb_abc","teamId":1,"domainId":2,"emailAddress":"a@x.test","displayName":null,"quotaBytes":1073741824,"status":"active","webhookEnabled":true,"forwardTo":null,"forwardMode":"relay","forwardKeepCopy":true,"lastLoginAt":null,"createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z"}}`))
+	}))
+	defer srv.Close()
+
+	c := newTestClient(t, srv)
+	res, err := c.Mailboxes.Update(context.Background(), "mb_abc", &UpdateMailboxInput{
+		ForwardTo:       StringPtr(""),
+		ForwardMode:     MailboxForwardWrapped,
+		ForwardKeepCopy: BoolPtr(false),
+	})
+	if err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	if got, ok := gotBody["forwardTo"]; !ok || got != "" {
+		t.Errorf("body.forwardTo: want \"\" (disable), got %v (present=%t)", got, ok)
+	}
+	if gotBody["forwardMode"] != "wrapped" {
+		t.Errorf("body.forwardMode: want wrapped, got %v", gotBody["forwardMode"])
+	}
+	if gotBody["forwardKeepCopy"] != false {
+		t.Errorf("body.forwardKeepCopy: want false, got %v", gotBody["forwardKeepCopy"])
+	}
+	if res.Mailbox.ForwardMode != MailboxForwardRelay {
+		t.Errorf("response ForwardMode: want relay, got %q", res.Mailbox.ForwardMode)
+	}
+	if !res.Mailbox.ForwardKeepCopy {
+		t.Error("response ForwardKeepCopy: want true")
+	}
+}
+
 // TestResourceWiring verifies every resource field is attached.
 func TestResourceWiring(t *testing.T) {
 	c := NewClient("sk_test")
 	cases := map[string]any{
-		"Emails":             c.Emails,
-		"Domains":            c.Domains,
-		"Contacts":           c.Contacts,
-		"ContactProperties":  c.ContactProperties,
-		"Segments":           c.Segments,
-		"Templates":          c.Templates,
-		"Webhooks":           c.Webhooks,
-		"Broadcasts":         c.Broadcasts,
-		"Suppressions":       c.Suppressions,
-		"APIKeys":            c.APIKeys,
-		"Mailboxes":          c.Mailboxes,
-		"InboundEmails":      c.InboundEmails,
-		"SubscriptionTopics": c.SubscriptionTopics,
-		"Workflows":          c.Workflows,
-		"SignupForms":        c.SignupForms,
-		"EmailValidations":   c.EmailValidations,
+		"Emails":               c.Emails,
+		"Domains":              c.Domains,
+		"Contacts":             c.Contacts,
+		"ContactProperties":    c.ContactProperties,
+		"Segments":             c.Segments,
+		"Templates":            c.Templates,
+		"Webhooks":             c.Webhooks,
+		"Broadcasts":           c.Broadcasts,
+		"Suppressions":         c.Suppressions,
+		"APIKeys":              c.APIKeys,
+		"Mailboxes":            c.Mailboxes,
+		"InboundEmails":        c.InboundEmails,
+		"SubscriptionTopics":   c.SubscriptionTopics,
+		"Workflows":            c.Workflows,
+		"SignupForms":          c.SignupForms,
+		"EmailValidations":     c.EmailValidations,
+		"NotificationChannels": c.NotificationChannels,
 	}
 	for name, ref := range cases {
 		if ref == nil {
@@ -233,7 +356,7 @@ func TestCSVExport(t *testing.T) {
 	defer srv.Close()
 
 	c := newTestClient(t, srv)
-	got, err := c.Contacts.ExportCSV(context.Background())
+	got, err := c.Contacts.ExportCSV(context.Background(), nil)
 	if err != nil {
 		t.Fatalf("ExportCSV: %v", err)
 	}
@@ -279,5 +402,39 @@ func TestPatchSendsCorrectMethod(t *testing.T) {
 	}
 	if gotMethod != http.MethodPatch {
 		t.Errorf("method: want PATCH, got %s", gotMethod)
+	}
+}
+
+// TestSendReplayAndBatchResults verifies the idempotency and per-element
+// fields decode: a replay used to be indistinguishable from a fresh send, and
+// a failed batch element came back as an empty ID with its error dropped.
+func TestSendReplayAndBatchResults(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusAccepted)
+		if strings.HasSuffix(r.URL.Path, "/batch") {
+			_, _ = w.Write([]byte(`{"data":[{"id":"em_1","replayed":true},{"error":"Domain 'x.com' is not verified"}]}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"id":"em_1","replayed":true}`))
+	}))
+	defer srv.Close()
+
+	c := newTestClient(t, srv)
+	res, err := c.Emails.Send(context.Background(), &SendEmailInput{From: "a@example.com", To: []string{"b@example.com"}, IdempotencyKey: "order-1"})
+	if err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	if res.ID != "em_1" || !res.Replayed || res.TestMode {
+		t.Fatalf("Send: got %+v", res)
+	}
+
+	batch, err := c.Emails.Batch(context.Background(), &BatchSendInput{Emails: []SendEmailInput{{}, {}}})
+	if err != nil {
+		t.Fatalf("Batch: %v", err)
+	}
+	want := []BatchSendResult{{ID: "em_1", Replayed: true}, {Error: "Domain 'x.com' is not verified"}}
+	if !reflect.DeepEqual(batch.Data, want) {
+		t.Fatalf("Batch: want %+v, got %+v", want, batch.Data)
 	}
 }

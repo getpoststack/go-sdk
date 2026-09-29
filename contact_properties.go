@@ -88,3 +88,20 @@ func (r *ContactPropertiesResource) Delete(ctx context.Context, id int) (*Succes
 	}
 	return out, nil
 }
+
+// ContactPropertyOptionUsage is the result of OptionUsage: how many contacts
+// hold each stored value of a select property. Usage is empty for any other
+// property type.
+type ContactPropertyOptionUsage struct {
+	Usage map[string]int `json:"usage"`
+}
+
+// OptionUsage counts, per stored value, the contacts that hold it for a
+// select property — check it before removing an option.
+func (r *ContactPropertiesResource) OptionUsage(ctx context.Context, id int) (*ContactPropertyOptionUsage, error) {
+	out := &ContactPropertyOptionUsage{}
+	if err := r.client.get(ctx, fmt.Sprintf("/contact-properties/%d/option-usage", id), nil, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}

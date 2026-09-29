@@ -26,16 +26,21 @@ const (
 	EmailValidationRiskHigh   EmailValidationRisk = "high"
 )
 
+// EmailValidationChecks are the individual checks behind a verdict.
+type EmailValidationChecks struct {
+	Syntax     bool `json:"syntax"`
+	MX         bool `json:"mx"`
+	Disposable bool `json:"disposable"`
+	Role       bool `json:"role"`
+	Free       bool `json:"free"`
+}
+
 // EmailValidation is the validation result for a single address.
 type EmailValidation struct {
-	Email        string                `json:"email"`
-	Result       EmailValidationResult `json:"result"`
-	SyntaxValid  bool                  `json:"syntaxValid"`
-	MXValid      bool                  `json:"mxValid"`
-	IsDisposable bool                  `json:"isDisposable"`
-	IsRole       bool                  `json:"isRole"`
-	IsFree       bool                  `json:"isFree"`
-	Risk         EmailValidationRisk   `json:"risk"`
+	Email  string                `json:"email"`
+	Result EmailValidationResult `json:"result"`
+	Checks EmailValidationChecks `json:"checks"`
+	Risk   EmailValidationRisk   `json:"risk"`
 }
 
 // EmailValidationBatchResponse wraps batch validation results.

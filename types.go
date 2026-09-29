@@ -1,5 +1,7 @@
 package poststack
 
+import "encoding/json"
+
 // PaginationMeta describes the page metadata returned by list endpoints.
 type PaginationMeta struct {
 	Page       int `json:"page"`
@@ -38,3 +40,24 @@ func BoolPtr(v bool) *bool { return &v }
 
 // Int64Ptr returns a *int64 for the supplied value.
 func Int64Ptr(v int64) *int64 { return &v }
+
+// marshalWithNulls marshals v (which must not itself implement
+// json.Marshaler, or this recurses) and then sets each key in nulls whose
+// flag is true to JSON null. It is how an update input sends "clear this
+// field", which an omitempty pointer cannot express.
+func marshalWithNulls(v any, nulls map[string]bool) ([]byte, error) {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return nil, err
+	}
+	var m map[string]any
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return nil, err
+	}
+	for key, clear := range nulls {
+		if clear {
+			m[key] = nil
+		}
+	}
+	return json.Marshal(m)
+}
