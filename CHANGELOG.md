@@ -1,5 +1,56 @@
 # go-sdk (PostStack Go SDK)
 
+## 0.9.0
+
+### Changed
+
+- **Breaking (type):** non-openers / non-clickers `BroadcastNonResponder.ID` is now the contact's `con_…` public id (`string`, was `int`), as the API reference always said; it used to be the internal numeric id, which no endpoint accepts.
+
+### Added
+
+- `Emails.ListRefused`: sends that got an error instead of an email id.
+- `InboundEmails.SetRead`, `InboundEmails.Delete`, `InboundEmail.ReadAt` and the `Read` / `Replied` list filters.
+- `DmarcSource.ServerName`.
+- `Domains.EnableDkimCname`; `DkimRotation.PendingRecordType` and `Hosted`.
+- `Brands` (`List`, `Create`, `Current`, `Get`, `Update`, `Delete`) and `Agency` (client teams, billing contacts, pay links, price, invites, domain moves; responses as maps).
+- `Suppressions.Stats`, `Suppressions.Import`, `Suppressions.ExportCSV`; `Contacts.Activity`, `Contacts.Engagement`.
+- `Domains.CheckDeliverability`, `GetDeliverabilitySignals`, `GetDmarcProviders`, `GetReputation`; `Emails.GetConversation`, `Emails.DownloadAttachment`; `InboundEmails.ListRecipients`; `Mailboxes.GetSecurity`, `ResetTwoFactor`, `RevokeAppPassword`, `RevokeAllAppPasswords`, `ListSenderRules`, `AddSenderRule`, `RemoveSenderRule`, `SetCategories`.
+- `AudienceSettings.UnsubscribeScope` and `UpdateAudienceSettingsInput.UnsubscribeScope` (team-wide; leave `BrandID` empty).
+- `SendingAllowance.Get(ctx, brandID)` — daily and monthly limits, used, remaining, the 30-day complaint rate and holds. `BrandKit.ComplianceFooter` / `UpdateBrandKitInput.ComplianceFooter`.
+- `BrandKit.Get/Update/Reset` and `Assets.List/Get/Upload/Delete`: the brand kit (logo, colours, font, postal address, footer) and the image library (re-encoded uploads with public, immutable URLs). `UpdateBrandKitInput.Clear` sends explicit nulls.
+- `Templates.ListVersions`, `Templates.GetVersion`, `Templates.RestoreVersion`; `RenderTemplateInput.Version`, `UpdateTemplateInput.Publish` (*bool: false = draft only; nil keeps the old behaviour, a published template's edit goes live), `Template.PublishedVersion`.
+- `SegmentCondition` can be a nested group (`Operator` + `Conditions`, built with `SegmentGroup`); `Field`/`Comparator` are now `omitempty`. New rule fields documented on `SegmentCondition`.
+- `TestBroadcastInput.ContactID` — merge a broadcast test copy as that contact.
+- `UpdateDomainInput.WebmailHost` / `ClearWebmailHost` and
+  `Domain.WebmailHost` / `WebmailHostReadyAt`: give a verified domain its own
+  webmail address (e.g. `mail.example.com`); `DNSPurposeWebmail` is the CNAME
+  it adds to `DNSRecords`.
+- `MailMigrations.Update`, `TestGoogleAccess`, `GoogleUsers`, `DNSCleanup`
+  and `GetAccount`; `CreateMailMigrationInput.GoogleAccess` / `GmailLabels`;
+  `MailMigrationAccount.Settings`, `Aliases`, `EstimatedDoneAt`; provider
+  `GmailLabels`, `GoogleAccess`, `Google`; migration `ETA`.
+- `Mailboxes.BulkCreate` (rows or CSV, `DryRun`, per-row results) and
+  `Mailboxes.SendInvite`.
+- `client.MailArchive` — retention policies and legal holds for hosted
+  mailboxes: `Get`, `SetPolicy` (`Lock` is permanent), `DeletePolicy`,
+  `PlaceHold`, `ReleaseHold`, `Sweep`, `Search`, `GetMessage`,
+  `DownloadMessage` (.eml bytes) and `Export` (mbox). Needs
+  `mail-archive:manage`.
+- `Mailboxes.GetVacation` / `SetVacation` (automatic replies), `ListIdentities`,
+  `ListGroups`; `MailGroups` (List, Get, Create, Update, Delete, AddMembers,
+  UpdateMember, RemoveMember).
+- `MailMigration.Provider.SignIn` and `SignsInWith == "google"`: Gmail
+  mailboxes added without an app password sign in with Google from
+  `SignInLink`.
+- `MailMigrationAccount.Filters` (`*MailMigrationFilters`) — what became of
+  the old provider's mail filters; nil until the first copy is done.
+- `client.MailMigrations` — move a domain's mailboxes here from another
+  provider over IMAP: `Discover`, `Create`, `Get`, `List`, `AddAccounts`,
+  `UpdateAccount`, `RetryAccount`, `RemoveAccount`, `Start`, `Sync`, `Finish`,
+  `Cancel`, `Delete`, with typed `MailMigration` / `MailMigrationAccount`,
+  and `SignInLink` for Microsoft 365 mailboxes (signed in with Microsoft
+  instead of a password).
+
 ## 0.8.0
 
 Every type below was checked against the response the API actually sends.
@@ -203,7 +254,7 @@ Several methods could not decode a real response at all before this release.
   Fully backward-compatible — a single `sha256=<hex>` behaves exactly as before.
   This is the consumer-side prerequisite for server-side signing-secret rotation
   with a grace window (dual-signing with the new + old secret). Non-`sha256`
-  schemes are ignored. See `WEBHOOK-MULTISIG-DESIGN-2026-06-22.md`. (Tag `v0.5.0`.)
+  schemes are ignored. (Tag `v0.5.0`.)
 
 ## 0.4.0
 

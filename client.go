@@ -20,7 +20,7 @@ import (
 // independently (TS, Python, and Go each have their own release cadence); this
 // constant is bumped on Go-SDK releases and surfaces in `User-Agent`-based
 // attribution in server logs.
-const SDKVersion = "0.8.0"
+const SDKVersion = "0.9.0"
 
 const (
 	defaultBaseURL    = "https://api.poststack.dev"
@@ -63,8 +63,18 @@ type Client struct {
 	Suppressions       *SuppressionsResource
 	APIKeys            *APIKeysResource
 	Mailboxes          *MailboxesResource
+	MailMigrations     *MailMigrationsResource
+	MailArchive        *MailArchiveResource
+	MailGroups         *MailGroupsResource
 	InboundEmails      *InboundEmailsResource
 	SubscriptionTopics *SubscriptionTopicsResource
+	Tags               *TagsResource
+	BrandKit           *BrandKitResource
+	Brands             *BrandsResource
+	Agency             *AgencyResource
+	Assets             *AssetsResource
+	AudienceSettings   *AudienceSettingsResource
+	SendingAllowance   *SendingAllowanceResource
 	Workflows          *WorkflowsResource
 	SignupForms        *SignupFormsResource
 	EmailValidations   *EmailValidationsResource
@@ -175,6 +185,13 @@ func retryDelay(attempt int) time.Duration {
 	return time.Duration(mrand.Int64N(int64(maxDelay)))
 }
 
+// rawRequestBody is a request body sent as-is (a multipart upload) instead
+// of being encoded as JSON.
+type rawRequestBody struct {
+	data        []byte
+	contentType string
+}
+
 // doRequest performs an HTTP request against the API and decodes the JSON
 // response into out. If out is nil, the response body is discarded.
 //
@@ -204,7 +221,11 @@ func (c *Client) doRequest(
 	// Serialize the body once; every retry re-reads from the same slice so
 	// we don't need to re-marshal.
 	var bodyBytes []byte
-	if body != nil {
+	contentType := "application/json"
+	if raw, ok := body.(*rawRequestBody); ok {
+		bodyBytes = raw.data
+		contentType = raw.contentType
+	} else if body != nil {
 		var err error
 		bodyBytes, err = json.Marshal(body)
 		if err != nil {
@@ -238,7 +259,7 @@ func (c *Client) doRequest(
 		req.Header.Set("Accept", "application/json")
 		req.Header.Set("User-Agent", c.userAgent)
 		if bodyBytes != nil {
-			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Content-Type", contentType)
 		}
 		if idempotencyKey != "" {
 			req.Header.Set("Idempotency-Key", idempotencyKey)
@@ -376,4 +397,8 @@ func (c *Client) put(ctx context.Context, path string, body any, out any) error 
 
 func (c *Client) delete(ctx context.Context, path string, out any) error {
 	return c.doRequest(ctx, http.MethodDelete, path, nil, nil, out)
+}
+
+func (c *Client) deleteWithBody(ctx context.Context, path string, body any, out any) error {
+	return c.doRequest(ctx, http.MethodDelete, path, nil, body, out)
 }

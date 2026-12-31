@@ -63,10 +63,14 @@ const (
 	SegmentOperatorOr  SegmentOperator = "or"
 )
 
-// SegmentCondition is one leaf in a segment rules tree.
+// SegmentCondition is one entry in a segment rules tree: a leaf condition
+// (Field, Comparator, Value) or, with Operator and Conditions set instead, a
+// nested group — build one with SegmentGroup. Groups nest at most 3 levels
+// deep (the root SegmentRules included), with at most 50 leaf conditions in
+// the whole tree; a flat list is a one-level tree.
 //
-// The field is `Comparator`, not `Operator` — `Operator` is reserved for
-// the boolean connective on SegmentRules.
+// The leaf field is `Comparator`, not `Operator` — `Operator` is the boolean
+// connective of a group.
 //
 // Field is one of email, firstName, lastName, unsubscribed,
 // engagementSegment, createdAt, lastEngagedAt, properties.<name>, or a
@@ -74,11 +78,26 @@ const (
 // events over the last WindowDays days (default 30, 1–365), takes a
 // whole-number Value and only the equals/not_equals/greater_than/less_than
 // (and _or_equal) comparators.
+//
+// tag takes a tag name (equals / not_equals) or is_set / is_not_set.
+// segment (seg_…), topic (top_…), broadcastReceived / broadcastOpened /
+// broadcastClicked (bc_…) and workflow (wf_…, a running or completed run)
+// take an id in the segment's brand with equals (yes) / not_equals (no);
+// opens and clicks are human events only. clickedUrl takes contains /
+// not_equals and part of a URL, with an optional WindowDays.
 type SegmentCondition struct {
-	Field      string            `json:"field"`
-	Comparator SegmentComparator `json:"comparator"`
+	Field      string            `json:"field,omitempty"`
+	Comparator SegmentComparator `json:"comparator,omitempty"`
 	Value      string            `json:"value,omitempty"`
 	WindowDays *int              `json:"windowDays,omitempty"`
+	// Operator and Conditions make this entry a nested group.
+	Operator   SegmentOperator    `json:"operator,omitempty"`
+	Conditions []SegmentCondition `json:"conditions,omitempty"`
+}
+
+// SegmentGroup is a nested group of conditions for a SegmentRules tree.
+func SegmentGroup(op SegmentOperator, conditions ...SegmentCondition) SegmentCondition {
+	return SegmentCondition{Operator: op, Conditions: conditions}
 }
 
 // SegmentRules is the rule tree for a dynamic segment.

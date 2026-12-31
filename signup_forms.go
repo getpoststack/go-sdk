@@ -34,41 +34,85 @@ type SignupFormField struct {
 
 // SignupForm is a hosted contact-capture form.
 type SignupForm struct {
-	ID              int               `json:"id"`
-	PublicID        string            `json:"publicId"`
-	Name            string            `json:"name"`
-	SegmentID       *int              `json:"segmentId,omitempty"`
-	TopicID         *int              `json:"topicId,omitempty"`
-	Fields          []SignupFormField `json:"fields"`
-	SuccessMessage  *string           `json:"successMessage,omitempty"`
-	RedirectURL     *string           `json:"redirectUrl,omitempty"`
-	Active          bool              `json:"active"`
-	SubmissionCount int               `json:"submissionCount"`
-	CreatedAt       string            `json:"createdAt"`
-	UpdatedAt       string            `json:"updatedAt"`
+	ID             int               `json:"id"`
+	PublicID       string            `json:"publicId"`
+	Name           string            `json:"name"`
+	SegmentID      *int              `json:"segmentId,omitempty"`
+	TopicID        *int              `json:"topicId,omitempty"`
+	TagIDs         []string          `json:"tagIds,omitempty"`
+	Fields         []SignupFormField `json:"fields"`
+	SuccessMessage *string           `json:"successMessage,omitempty"`
+	RedirectURL    *string           `json:"redirectUrl,omitempty"`
+	Active         bool              `json:"active"`
+	// SegmentPublicID / TopicPublicID: "seg_…" / "top_…", empty when none.
+	SegmentPublicID *string            `json:"segmentPublicId,omitempty"`
+	TopicPublicID   *string            `json:"topicPublicId,omitempty"`
+	Styling         *SignupFormStyling `json:"styling,omitempty"`
+	// DisplayMode is inline, popup or slide_in (the forms.js widget).
+	DisplayMode       string             `json:"displayMode,omitempty"`
+	Trigger           *SignupFormTrigger `json:"trigger,omitempty"`
+	HostedURL         string             `json:"hostedUrl,omitempty"`
+	ViewCount         int                `json:"viewCount"`
+	SubmissionCount   int                `json:"submissionCount"`
+	ConfirmationCount int                `json:"confirmationCount"`
+	CreatedAt         string             `json:"createdAt"`
+	UpdatedAt         string             `json:"updatedAt"`
+}
+
+// SignupFormStyling is the hosted page's and widget's look. Colours are
+// "#rrggbb"; LogoURL must be https.
+type SignupFormStyling struct {
+	Heading         string `json:"heading,omitempty"`
+	Description     string `json:"description,omitempty"`
+	ButtonText      string `json:"button_text,omitempty"`
+	LogoURL         string `json:"logo_url,omitempty"`
+	PrimaryColor    string `json:"primary_color,omitempty"`
+	BackgroundColor string `json:"background_color,omitempty"`
+	TextColor       string `json:"text_color,omitempty"`
+}
+
+// SignupFormTrigger says when a popup / slide-in opens: the first set
+// condition to happen; none = on page load.
+type SignupFormTrigger struct {
+	DelaySeconds  *int  `json:"delay_seconds,omitempty"`
+	ScrollPercent *int  `json:"scroll_percent,omitempty"`
+	ExitIntent    *bool `json:"exit_intent,omitempty"`
+	// FrequencyDays: at most once per N days per browser (0 = every view).
+	FrequencyDays *int `json:"frequency_days,omitempty"`
 }
 
 // CreateSignupFormInput is the payload for POST /signup-forms.
 type CreateSignupFormInput struct {
 	Name string `json:"name"`
 	// SegmentID / TopicID are publicIds ("seg_…" / "top_…").
-	SegmentID      string            `json:"segment_id,omitempty"`
-	TopicID        string            `json:"topic_id,omitempty"`
-	Fields         []SignupFormField `json:"fields,omitempty"`
-	SuccessMessage string            `json:"success_message,omitempty"`
-	RedirectURL    string            `json:"redirect_url,omitempty"`
+	SegmentID string `json:"segment_id,omitempty"`
+	TopicID   string `json:"topic_id,omitempty"`
+	// TagIDs (`tag_…`, the form's brand) go on every contact the form collects.
+	TagIDs         []string           `json:"tag_ids,omitempty"`
+	Fields         []SignupFormField  `json:"fields,omitempty"`
+	SuccessMessage string             `json:"success_message,omitempty"`
+	RedirectURL    string             `json:"redirect_url,omitempty"`
+	Styling        *SignupFormStyling `json:"styling,omitempty"`
+	// DisplayMode is inline, popup or slide_in.
+	DisplayMode string             `json:"display_mode,omitempty"`
+	Trigger     *SignupFormTrigger `json:"trigger,omitempty"`
 }
 
 // UpdateSignupFormInput is the payload for PATCH /signup-forms/:id.
 type UpdateSignupFormInput struct {
 	Name string `json:"name,omitempty"`
 	// SegmentID / TopicID are publicIds ("seg_…" / "top_…").
-	SegmentID      string            `json:"segment_id,omitempty"`
-	TopicID        string            `json:"topic_id,omitempty"`
-	Fields         []SignupFormField `json:"fields,omitempty"`
-	SuccessMessage string            `json:"success_message,omitempty"`
-	RedirectURL    *string           `json:"redirect_url,omitempty"`
-	Active         *bool             `json:"active,omitempty"`
+	SegmentID string `json:"segment_id,omitempty"`
+	TopicID   string `json:"topic_id,omitempty"`
+	// TagIDs (`tag_…`, the form's brand) go on every contact the form collects.
+	TagIDs         []string           `json:"tag_ids,omitempty"`
+	Fields         []SignupFormField  `json:"fields,omitempty"`
+	SuccessMessage string             `json:"success_message,omitempty"`
+	RedirectURL    *string            `json:"redirect_url,omitempty"`
+	Active         *bool              `json:"active,omitempty"`
+	Styling        *SignupFormStyling `json:"styling,omitempty"`
+	DisplayMode    string             `json:"display_mode,omitempty"`
+	Trigger        *SignupFormTrigger `json:"trigger,omitempty"`
 	// ClearSegment / ClearTopic / ClearRedirectURL send null, detaching the
 	// segment or topic or removing the redirect.
 	ClearSegment     bool `json:"-"`

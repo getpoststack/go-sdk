@@ -313,6 +313,51 @@ func (r *EmailsResource) List(ctx context.Context, params *ListEmailsParams) (*E
 	return out, nil
 }
 
+// RefusedEmail is a send that got an error instead of an email id.
+type RefusedEmail struct {
+	ID int `json:"id"`
+	// Source is "api" or "smtp".
+	Source string `json:"source"`
+	// APIKeyID is nil for a mailbox login or a deleted key.
+	APIKeyID    *int     `json:"apiKeyId"`
+	DomainID    *int     `json:"domainId"`
+	FromAddress string   `json:"fromAddress"`
+	ToAddresses []string `json:"toAddresses"`
+	Subject     string   `json:"subject"`
+	// Status is the HTTP status of the refusal.
+	Status   int     `json:"status"`
+	Code     *string `json:"code"`
+	Error    string  `json:"error"`
+	TestMode bool    `json:"testMode"`
+	// Count is how many times it was refused that day.
+	Count     int    `json:"count"`
+	CreatedAt string `json:"createdAt"`
+	LastAt    string `json:"lastAt"`
+}
+
+// RefusedEmailListResponse is a page of refused sends.
+type RefusedEmailListResponse struct {
+	Data []RefusedEmail `json:"data"`
+	Meta PaginationMeta `json:"meta"`
+}
+
+// ListRefused pages through sends that got an error instead of an email id,
+// over the API or SMTP. Kept 30 days. Zero page or perPage uses the default.
+func (r *EmailsResource) ListRefused(ctx context.Context, page, perPage int) (*RefusedEmailListResponse, error) {
+	v := url.Values{}
+	if page > 0 {
+		v.Set("page", strconv.Itoa(page))
+	}
+	if perPage > 0 {
+		v.Set("per_page", strconv.Itoa(perPage))
+	}
+	out := &RefusedEmailListResponse{}
+	if err := r.client.get(ctx, "/emails/refused", v, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // Reschedule updates the scheduled_at for a queued email.
 func (r *EmailsResource) Reschedule(ctx context.Context, id string, scheduledAt string) (*SuccessResponse, error) {
 	body := map[string]string{"scheduled_at": scheduledAt}
@@ -424,6 +469,27 @@ func (r *EmailsResource) Preview(ctx context.Context, input *PreviewEmailInput) 
 func (r *EmailsResource) SpamPreview(ctx context.Context, input *SpamPreviewInput) (*SpamCheckResult, error) {
 	out := &SpamCheckResult{}
 	if err := r.client.post(ctx, "/emails/spam-preview", input, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// GetConversation returns the conversation (thread) a sent email belongs to.
+func (r *EmailsResource) GetConversation(ctx context.Context, id string) (map[string]any, error) {
+	var out struct {
+		Conversation map[string]any `json:"conversation"`
+	}
+	if err := r.client.get(ctx, fmt.Sprintf("/emails/%s/conversation", url.PathEscape(id)), nil, &out); err != nil {
+		return nil, err
+	}
+	return out.Conversation, nil
+}
+
+// DownloadAttachment returns the bytes of attachment index (0-based) of a
+// sent email.
+func (r *EmailsResource) DownloadAttachment(ctx context.Context, id string, index int) ([]byte, error) {
+	var out []byte
+	if err := r.client.get(ctx, fmt.Sprintf("/emails/%s/attachments/%d", url.PathEscape(id), index), nil, &out); err != nil {
 		return nil, err
 	}
 	return out, nil

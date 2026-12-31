@@ -59,6 +59,9 @@ const (
 	DNSPurposeReturnPath DNSPurpose = "return_path"
 	DNSPurposeMX         DNSPurpose = "mx"
 	DNSPurposeIMAP       DNSPurpose = "imap"
+	// DNSPurposeWebmail is the CNAME that points the domain's own webmail
+	// address (WebmailHost) at webmail.poststack.dev.
+	DNSPurposeWebmail DNSPurpose = "webmail"
 )
 
 // DNSRecord is a single DNS entry required for domain verification.
@@ -84,7 +87,13 @@ type Domain struct {
 	TLSMode       TLSMode      `json:"tlsMode"`
 	// TrackingDomain is the custom open/click tracking host, if any.
 	TrackingDomain *string `json:"trackingDomain"`
-	InboundEnabled bool    `json:"inboundEnabled"`
+	// WebmailHost is the domain's own webmail address (e.g.
+	// mail.example.com), if any.
+	WebmailHost *string `json:"webmailHost"`
+	// WebmailHostReadyAt is when WebmailHost first answered over HTTPS; nil
+	// until it is live.
+	WebmailHostReadyAt *string `json:"webmailHostReadyAt"`
+	InboundEnabled     bool    `json:"inboundEnabled"`
 	// StreamPreference: any | transactional | marketing | notification.
 	StreamPreference string  `json:"streamPreference"`
 	BimiLogoURL      *string `json:"bimiLogoUrl"`
@@ -109,6 +118,10 @@ type UpdateDomainInput struct {
 	TLSMode       TLSMode `json:"tls_mode,omitempty"`
 	// TrackingDomain is a custom host for open/click tracking links.
 	TrackingDomain string `json:"tracking_domain,omitempty"`
+	// WebmailHost is the domain's own webmail address, a hostname under the
+	// domain (e.g. mail.example.com). Only accepted on a verified domain;
+	// publish the "webmail" CNAME it adds to DNSRecords.
+	WebmailHost    string `json:"webmail_host,omitempty"`
 	InboundEnabled *bool  `json:"inbound_enabled,omitempty"`
 	CatchAll       *bool  `json:"catch_all,omitempty"`
 	// CatchAllMailboxID is the internal (numeric) id of the mailbox that
@@ -118,9 +131,10 @@ type UpdateDomainInput struct {
 	StreamPreference string `json:"stream_preference,omitempty"`
 	// BimiLogoURL is an https URL of the BIMI SVG logo.
 	BimiLogoURL string `json:"bimi_logo_url,omitempty"`
-	// Clear* send null, removing the tracking domain, catch-all mailbox or
-	// BIMI logo.
+	// Clear* send null, removing the tracking domain, webmail address,
+	// catch-all mailbox or BIMI logo.
 	ClearTrackingDomain    bool `json:"-"`
+	ClearWebmailHost       bool `json:"-"`
 	ClearCatchAllMailboxID bool `json:"-"`
 	ClearBimiLogoURL       bool `json:"-"`
 }
@@ -130,6 +144,7 @@ func (in UpdateDomainInput) MarshalJSON() ([]byte, error) {
 	type plain UpdateDomainInput
 	return marshalWithNulls(plain(in), map[string]bool{
 		"tracking_domain":      in.ClearTrackingDomain,
+		"webmail_host":         in.ClearWebmailHost,
 		"catch_all_mailbox_id": in.ClearCatchAllMailboxID,
 		"bimi_logo_url":        in.ClearBimiLogoURL,
 	})
@@ -185,9 +200,11 @@ type DmarcStats struct {
 // DmarcSource summarizes DMARC results per sending source IP.
 type DmarcSource struct {
 	SourceIP string `json:"sourceIp"`
-	Total    int    `json:"total"`
-	Passed   int    `json:"passed"`
-	Failed   int    `json:"failed"`
+	// ServerName is the server's own name, when it leads back to the same address.
+	ServerName *string `json:"serverName"`
+	Total      int     `json:"total"`
+	Passed     int     `json:"passed"`
+	Failed     int     `json:"failed"`
 }
 
 // DmarcReportListResponse is a page of DMARC reports. Note the keys:
@@ -354,9 +371,11 @@ type DkimRotation struct {
 	DomainID int               `json:"domainId"`
 	State    DkimRotationState `json:"state"`
 	// ActiveSelector is the selector currently signing outbound mail.
-	ActiveSelector     *string `json:"activeSelector"`
-	PendingSelector    *string `json:"pendingSelector"`
-	PendingPublicKey   *string `json:"pendingPublicKey"`
+	ActiveSelector   *string `json:"activeSelector"`
+	PendingSelector  *string `json:"pendingSelector"`
+	PendingPublicKey *string `json:"pendingPublicKey"`
+	// PendingRecordType is "TXT", or "CNAME" on hosted DKIM.
+	PendingRecordType  *string `json:"pendingRecordType"`
 	PendingRecordName  *string `json:"pendingRecordName"`
 	PendingRecordValue *string `json:"pendingRecordValue"`
 	StartedAt          *string `json:"startedAt"`
@@ -368,6 +387,8 @@ type DkimRotation struct {
 	RetiredSelector *string `json:"retiredSelector"`
 	// RetireAfter: keep the outgoing record published until this time.
 	RetireAfter *string `json:"retireAfter"`
+	// Hosted is true once the domain uses CNAMEs to keys PostStack hosts.
+	Hosted bool `json:"hosted"`
 }
 
 type dkimRotationEnvelope struct {
@@ -379,6 +400,17 @@ type ActivateDkimRotationParams struct {
 	// Force skips the propagation dwell only. The DNS check that the new key
 	// is actually published is never skipped.
 	Force bool
+}
+
+// EnableDkimCname switches the domain to DKIM by CNAME: two short records
+// pointing at keys PostStack hosts and rotates. Read them with Get. A verified
+// domain keeps signing with its current key until the first CNAME is live.
+func (r *DomainsResource) EnableDkimCname(ctx context.Context, id int) (*DkimRotation, error) {
+	out := &dkimRotationEnvelope{}
+	if err := r.client.post(ctx, fmt.Sprintf("/domains/%d/dkim/cname", id), nil, out); err != nil {
+		return nil, err
+	}
+	return &out.Rotation, nil
 }
 
 // StartDkimRotation stages a new DKIM key under a new selector and returns
@@ -476,6 +508,50 @@ func (r *DomainsResource) GetInboxPlacement(ctx context.Context, id int, days *i
 	}
 	out := &InboxPlacement{}
 	if err := r.client.get(ctx, fmt.Sprintf("/domains/%d/placement", id), q, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// CheckDeliverability checks a from-address before sending: domain status,
+// DNS records, recent rates and warnings.
+func (r *DomainsResource) CheckDeliverability(ctx context.Context, from string) (map[string]any, error) {
+	out := map[string]any{}
+	if err := r.client.get(ctx, "/domains/check-deliverability", url.Values{"from": {from}}, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// GetDeliverabilitySignals returns mailbox-provider signals (Gmail
+// Postmaster, Microsoft SNDS, feedback loops) for a domain.
+func (r *DomainsResource) GetDeliverabilitySignals(ctx context.Context, id int) (map[string]any, error) {
+	out := map[string]any{}
+	if err := r.client.get(ctx, fmt.Sprintf("/domains/%d/deliverability-signals", id), nil, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// GetDmarcProviders returns DMARC results grouped by reporting provider.
+// days 0 uses the server default.
+func (r *DomainsResource) GetDmarcProviders(ctx context.Context, id int, days int) (map[string]any, error) {
+	q := url.Values{}
+	if days > 0 {
+		q.Set("days", strconv.Itoa(days))
+	}
+	out := map[string]any{}
+	if err := r.client.get(ctx, fmt.Sprintf("/domains/%d/dmarc/providers", id), q, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// GetReputation returns the current sender-reputation snapshot
+// ({"reputation": null} before the first one).
+func (r *DomainsResource) GetReputation(ctx context.Context, id int) (map[string]any, error) {
+	out := map[string]any{}
+	if err := r.client.get(ctx, fmt.Sprintf("/domains/%d/reputation", id), nil, &out); err != nil {
 		return nil, err
 	}
 	return out, nil

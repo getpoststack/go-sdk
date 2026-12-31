@@ -168,6 +168,88 @@ func (r *MailboxesResource) Create(ctx context.Context, input *CreateMailboxInpu
 	return out, nil
 }
 
+// BulkMailboxRow is one row of POST /mailboxes/bulk. Give Password or
+// InviteEmail (a set-password link is emailed there), not both.
+type BulkMailboxRow struct {
+	// Address is the full address, e.g. "anna@acme.dk"; its domain picks the domain.
+	Address     string `json:"address"`
+	DisplayName string `json:"displayName,omitempty"`
+	QuotaBytes  int64  `json:"quotaBytes,omitempty"`
+	// Quota is the quota as written ("5", "5 GB", "500 MB"; a bare number is
+	// GB). Ignored when QuotaBytes is set.
+	Quota string `json:"quota,omitempty"`
+	// Aliases are full addresses, or local parts on the mailbox's own domain.
+	Aliases     []string `json:"aliases,omitempty"`
+	Password    string   `json:"password,omitempty"`
+	InviteEmail string   `json:"inviteEmail,omitempty"`
+	// Line is your own row number (e.g. a CSV line), echoed back.
+	Line int `json:"line,omitempty"`
+}
+
+// BulkCreateMailboxesInput is the payload for POST /mailboxes/bulk: Rows
+// (up to 200) or CSV, not both.
+type BulkCreateMailboxesInput struct {
+	Rows   []BulkMailboxRow `json:"rows,omitempty"`
+	CSV    string           `json:"csv,omitempty"`
+	DryRun bool             `json:"dryRun,omitempty"`
+}
+
+// BulkMailboxRowResult is the outcome of one row. Status is "created",
+// "ready" (would be created, dry run), "exists" (left alone) or "error".
+type BulkMailboxRowResult struct {
+	Index      int      `json:"index"`
+	Line       *int     `json:"line"`
+	Address    string   `json:"address"`
+	Status     string   `json:"status"`
+	Error      *string  `json:"error"`
+	MailboxID  *string  `json:"mailboxId"`
+	Aliases    []string `json:"aliases"`
+	QuotaBytes *int64   `json:"quotaBytes"`
+	Invite     *string  `json:"invite"`
+}
+
+// BulkCreateMailboxesResult is the response of POST /mailboxes/bulk.
+type BulkCreateMailboxesResult struct {
+	DryRun  bool `json:"dryRun"`
+	Summary struct {
+		Total       int `json:"total"`
+		Created     int `json:"created"`
+		Ready       int `json:"ready"`
+		Exists      int `json:"exists"`
+		Failed      int `json:"failed"`
+		InvitesSent int `json:"invitesSent"`
+	} `json:"summary"`
+	Rows []BulkMailboxRowResult `json:"rows"`
+}
+
+// BulkCreate provisions many mailboxes at once. One bad row never stops the
+// others; read each row's Status. An address that already has a mailbox on
+// the team comes back "exists", so re-sending a fixed file is safe.
+func (r *MailboxesResource) BulkCreate(ctx context.Context, input *BulkCreateMailboxesInput) (*BulkCreateMailboxesResult, error) {
+	out := &BulkCreateMailboxesResult{}
+	if err := r.client.post(ctx, "/mailboxes/bulk", input, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// MailboxInviteResponse is the response of POST /mailboxes/{id}/invite.
+type MailboxInviteResponse struct {
+	Sent      bool   `json:"sent"`
+	ExpiresAt string `json:"expiresAt"`
+}
+
+// SendInvite emails a one-time link (valid 7 days) to email with which the
+// person chooses the mailbox password and is signed in to webmail.
+func (r *MailboxesResource) SendInvite(ctx context.Context, id string, email string) (*MailboxInviteResponse, error) {
+	out := &MailboxInviteResponse{}
+	body := map[string]string{"email": email}
+	if err := r.client.post(ctx, "/mailboxes/"+url.PathEscape(id)+"/invite", body, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // ListMailboxesParams is the query set for GET /mailboxes.
 type ListMailboxesParams struct {
 	Page    *int
@@ -219,6 +301,39 @@ func (r *MailboxesResource) Update(ctx context.Context, id string, input *Update
 func (r *MailboxesResource) Delete(ctx context.Context, id string) (*SuccessResponse, error) {
 	out := &SuccessResponse{}
 	if err := r.client.delete(ctx, fmt.Sprintf("/mailboxes/%s", url.PathEscape(id)), out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// DeletedMailbox is a deleted mailbox that can still be restored.
+type DeletedMailbox struct {
+	ID              string  `json:"id"`
+	EmailAddress    string  `json:"emailAddress"`
+	DisplayName     *string `json:"displayName"`
+	QuotaBytes      int64   `json:"quotaBytes"`
+	DeletedAt       string  `json:"deletedAt"`
+	RestorableUntil string  `json:"restorableUntil"`
+}
+
+// DeletedMailboxListResponse wraps the deleted mailboxes, newest first.
+type DeletedMailboxListResponse struct {
+	Data []DeletedMailbox `json:"data"`
+}
+
+// ListDeleted lists the deleted mailboxes that can still be restored (30 days).
+func (r *MailboxesResource) ListDeleted(ctx context.Context) (*DeletedMailboxListResponse, error) {
+	out := &DeletedMailboxListResponse{}
+	if err := r.client.get(ctx, "/mailboxes/deleted", nil, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// Restore brings a deleted mailbox back, with its mail and its old password.
+func (r *MailboxesResource) Restore(ctx context.Context, id string) (*MailboxResponse, error) {
+	out := &MailboxResponse{}
+	if err := r.client.post(ctx, fmt.Sprintf("/mailboxes/%s/restore", url.PathEscape(id)), nil, out); err != nil {
 		return nil, err
 	}
 	return out, nil
@@ -430,6 +545,82 @@ func (r *MailboxesResource) RevokeShare(ctx context.Context, id, targetID string
 func (r *MailboxesResource) UnreadSummary(ctx context.Context) (*MailboxUnreadSummary, error) {
 	out := &MailboxUnreadSummary{}
 	if err := r.client.get(ctx, "/mailboxes/unread-summary", nil, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// GetSecurity returns the mailbox reader's sign-in security: two-step
+// state, passkeys and app passwords.
+func (r *MailboxesResource) GetSecurity(ctx context.Context, id string) (map[string]any, error) {
+	out := map[string]any{}
+	if err := r.client.get(ctx, fmt.Sprintf("/mailboxes/%s/security", url.PathEscape(id)), nil, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// ResetTwoFactor turns two-step verification off for the mailbox reader.
+func (r *MailboxesResource) ResetTwoFactor(ctx context.Context, id string) (map[string]any, error) {
+	out := map[string]any{}
+	if err := r.client.post(ctx, fmt.Sprintf("/mailboxes/%s/security/reset-two-factor", url.PathEscape(id)), nil, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// RevokeAppPassword revokes one app password (`map_…`).
+func (r *MailboxesResource) RevokeAppPassword(ctx context.Context, id, appPasswordID string) (*SuccessResponse, error) {
+	out := &SuccessResponse{}
+	if err := r.client.delete(ctx, fmt.Sprintf("/mailboxes/%s/app-passwords/%s", url.PathEscape(id), url.PathEscape(appPasswordID)), out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// RevokeAllAppPasswords revokes every app password of the mailbox.
+func (r *MailboxesResource) RevokeAllAppPasswords(ctx context.Context, id string) (int, error) {
+	var out struct {
+		Revoked int `json:"revoked"`
+	}
+	if err := r.client.delete(ctx, fmt.Sprintf("/mailboxes/%s/app-passwords", url.PathEscape(id)), &out); err != nil {
+		return 0, err
+	}
+	return out.Revoked, nil
+}
+
+// ListSenderRules returns the mailbox's per-sender rules.
+func (r *MailboxesResource) ListSenderRules(ctx context.Context, id string) (map[string]any, error) {
+	out := map[string]any{}
+	if err := r.client.get(ctx, fmt.Sprintf("/mailboxes/%s/sender-rules", url.PathEscape(id)), nil, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// AddSenderRule adds a per-sender rule.
+func (r *MailboxesResource) AddSenderRule(ctx context.Context, id string, rule map[string]any) (map[string]any, error) {
+	out := map[string]any{}
+	if err := r.client.post(ctx, fmt.Sprintf("/mailboxes/%s/sender-rules", url.PathEscape(id)), rule, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// RemoveSenderRule removes a per-sender rule.
+func (r *MailboxesResource) RemoveSenderRule(ctx context.Context, id, ruleID string) (map[string]any, error) {
+	out := map[string]any{}
+	if err := r.client.delete(ctx, fmt.Sprintf("/mailboxes/%s/sender-rules/%s", url.PathEscape(id), url.PathEscape(ruleID)), &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// SetCategories turns inbox categories on or off.
+func (r *MailboxesResource) SetCategories(ctx context.Context, id string, enabled bool) (map[string]any, error) {
+	out := map[string]any{}
+	body := map[string]any{"enabled": enabled}
+	if err := r.client.put(ctx, fmt.Sprintf("/mailboxes/%s/categories", url.PathEscape(id)), body, &out); err != nil {
 		return nil, err
 	}
 	return out, nil

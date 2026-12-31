@@ -309,12 +309,22 @@ func TestResourceWiring(t *testing.T) {
 		"Suppressions":         c.Suppressions,
 		"APIKeys":              c.APIKeys,
 		"Mailboxes":            c.Mailboxes,
+		"MailMigrations":       c.MailMigrations,
+		"MailArchive":          c.MailArchive,
+		"MailGroups":           c.MailGroups,
 		"InboundEmails":        c.InboundEmails,
 		"SubscriptionTopics":   c.SubscriptionTopics,
+		"Tags":                 c.Tags,
+		"AudienceSettings":     c.AudienceSettings,
+		"SendingAllowance":     c.SendingAllowance,
 		"Workflows":            c.Workflows,
 		"SignupForms":          c.SignupForms,
 		"EmailValidations":     c.EmailValidations,
 		"NotificationChannels": c.NotificationChannels,
+		"BrandKit":             c.BrandKit,
+		"Assets":               c.Assets,
+		"Brands":               c.Brands,
+		"Agency":               c.Agency,
 	}
 	for name, ref := range cases {
 		if ref == nil {

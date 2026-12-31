@@ -140,14 +140,14 @@ func TestBroadcastsPerformance(t *testing.T) {
 }
 
 func TestBroadcastsNonResponders(t *testing.T) {
-	body := `{"broadcast":{"id":"brd_1","subject":"s"},"count":1,"contacts":[{"id":42,"email":"a@b.c","first_name":"Ann","last_name":null}]}`
+	body := `{"broadcast":{"id":"brd_1","subject":"s"},"count":1,"contacts":[{"id":"con_42","email":"a@b.c","first_name":"Ann","last_name":null}]}`
 	c, got := routeServer(t, body)
 	res, err := c.Broadcasts.NonOpeners(testCtx, "brd_1", &NonRespondersParams{Limit: IntPtr(100)})
 	if err != nil {
 		t.Fatal(err)
 	}
 	got.expect(t, "GET", "/broadcasts/brd_1/non-openers", "limit=100")
-	if res.Count != 1 || res.Contacts[0].ID != 42 || *res.Contacts[0].FirstName != "Ann" || res.Contacts[0].LastName != nil {
+	if res.Count != 1 || res.Contacts[0].ID != "con_42" || *res.Contacts[0].FirstName != "Ann" || res.Contacts[0].LastName != nil {
 		t.Errorf("decoded %+v", res)
 	}
 	if _, err := c.Broadcasts.NonClickers(testCtx, "brd_1", nil); err != nil {
@@ -331,6 +331,10 @@ func TestDomainsDkimRotation(t *testing.T) {
 		t.Fatal(err)
 	}
 	got.expect(t, "POST", "/domains/3/dkim/rotate/activate", "")
+	if _, err := c.Domains.EnableDkimCname(testCtx, 3); err != nil {
+		t.Fatal(err)
+	}
+	got.expect(t, "POST", "/domains/3/dkim/cname", "")
 	if _, err := c.Domains.CancelDkimRotation(testCtx, 3); err != nil {
 		t.Fatal(err)
 	}
@@ -529,5 +533,41 @@ func TestInputShapesMatchAPI(t *testing.T) {
 	}
 	if b := got.bodyMap(t); b["trigger_type"] != "custom" || b["trigger_config"].(map[string]any)["eventName"] != "order.placed" {
 		t.Errorf("update workflow body = %v", b)
+	}
+}
+
+func TestMailboxesBulkCreate(t *testing.T) {
+	c, got := routeServer(t, `{"dryRun":true,"summary":{"total":1,"created":0,"ready":1,"exists":0,"failed":0,"invitesSent":0},
+		"rows":[{"index":0,"line":2,"address":"a@b.dk","status":"ready","error":null,"mailboxId":null,"aliases":["x@b.dk"],"quotaBytes":1073741824,"invite":"will_send"}]}`)
+	res, err := c.Mailboxes.BulkCreate(testCtx, &BulkCreateMailboxesInput{
+		Rows:   []BulkMailboxRow{{Address: "a@b.dk", Aliases: []string{"x"}, InviteEmail: "a@home.example", Line: 2}},
+		DryRun: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got.expect(t, "POST", "/mailboxes/bulk", "")
+	body := got.bodyMap(t)
+	if body["dryRun"] != true {
+		t.Errorf("dryRun = %v", body["dryRun"])
+	}
+	rows, _ := body["rows"].([]any)
+	if len(rows) != 1 {
+		t.Fatalf("rows = %#v", body["rows"])
+	}
+	if res.Summary.Ready != 1 || res.Rows[0].Status != "ready" || *res.Rows[0].Line != 2 || *res.Rows[0].Invite != "will_send" {
+		t.Errorf("result = %+v", res)
+	}
+}
+
+func TestMailboxesSendInvite(t *testing.T) {
+	c, got := routeServer(t, `{"sent":true,"expiresAt":"2026-12-07T10:00:00.000Z"}`)
+	res, err := c.Mailboxes.SendInvite(testCtx, "mb_1", "anna@home.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got.expect(t, "POST", "/mailboxes/mb_1/invite", "")
+	if got.bodyMap(t)["email"] != "anna@home.example" || !res.Sent {
+		t.Errorf("body = %#v, res = %+v", got.body, res)
 	}
 }

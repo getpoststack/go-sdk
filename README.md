@@ -3,8 +3,7 @@
 Official Go client for the [PostStack](https://poststack.dev) Email
 API — a GDPR-compliant, [EU-hosted email API](https://poststack.dev)
 with transactional email, broadcasts, contacts, templates, webhooks,
-mailboxes, and suppressions. Up to 75% cheaper than Resend, SendGrid,
-and Postmark.
+mailboxes, and suppressions.
 
 Mirrors the TypeScript ([`@poststack.dev/sdk`](https://poststack.dev/docs/sdk))
 and Python (`poststack`) SDKs.
@@ -94,6 +93,7 @@ The `*Client` exposes 17 resource fields mirroring the REST API:
 - `client.Suppressions` — manage suppression list
 - `client.APIKeys` — programmatic API-key management
 - `client.Mailboxes` — IMAP mailboxes (domain filter) + aliases / filters / signature / shares / unread summary
+- `client.MailMigrations` — move a domain's mailboxes here from another provider (one.com, simply.com, Google Workspace, any IMAP host)
 - `client.InboundEmails` — received mail, replies and attachments
 - `client.SubscriptionTopics` — topic CRUD + subscribers + per-contact subscriptions
 - `client.Workflows` — marketing automation: graph / activate / pause / trigger / application events (`PostEvent`)
@@ -119,7 +119,7 @@ Available helpers: `StringPtr`, `IntPtr`, `Int64Ptr`, `BoolPtr`.
 
 - [PostStack — EU email API](https://poststack.dev)
 - [API documentation](https://poststack.dev/docs)
-- [Pricing](https://poststack.dev/pricing) · [Compare providers](https://poststack.dev/pricing/compare)
+- [Pricing](https://poststack.dev/pricing)
 - [TypeScript SDK](https://poststack.dev/docs/sdk) · [Python SDK](https://pypi.org/project/poststack/)
 - [MCP server for AI agents](https://poststack.dev/docs/mcp)
 - [Status](https://poststack.dev/status) · [Security](https://poststack.dev/security) · [DPA](https://poststack.dev/dpa)

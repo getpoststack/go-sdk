@@ -29,13 +29,15 @@ type InboundEmail struct {
 	// received before the field existed.
 	ToAddresses []InboundAddress `json:"toAddresses"`
 	// CcAddresses is everyone on the message's Cc header; nil when there was none.
-	CcAddresses []InboundAddress   `json:"ccAddresses"`
-	MessageID   *string            `json:"messageId"`
-	Subject     *string            `json:"subject"`
-	HTMLBody    *string            `json:"htmlBody"`
-	TextBody    *string            `json:"textBody"`
-	Headers     map[string]string  `json:"headers"`
-	CreatedAt   string             `json:"createdAt"`
+	CcAddresses []InboundAddress  `json:"ccAddresses"`
+	MessageID   *string           `json:"messageId"`
+	Subject     *string           `json:"subject"`
+	HTMLBody    *string           `json:"htmlBody"`
+	TextBody    *string           `json:"textBody"`
+	Headers     map[string]string `json:"headers"`
+	CreatedAt   string            `json:"createdAt"`
+	// ReadAt is when it was marked read; nil while unread.
+	ReadAt      *string            `json:"readAt"`
 	MailboxHash *string            `json:"mailboxHash"`
 	SpamScore   *float64           `json:"spamScore"`
 	SpamVerdict InboundSpamVerdict `json:"spamVerdict"`
@@ -105,6 +107,10 @@ type ListInboundParams struct {
 	Page    int
 	PerPage int
 	Domain  string
+	// Read and Replied narrow the list when set: false lists only unread, or
+	// only unanswered, mail.
+	Read    *bool
+	Replied *bool
 }
 
 // List returns inbound emails for the current team, most recent first.
@@ -119,6 +125,12 @@ func (r *InboundEmailsResource) List(ctx context.Context, params *ListInboundPar
 		}
 		if params.Domain != "" {
 			q.Set("domain", params.Domain)
+		}
+		if params.Read != nil {
+			q.Set("read", strconv.FormatBool(*params.Read))
+		}
+		if params.Replied != nil {
+			q.Set("replied", strconv.FormatBool(*params.Replied))
 		}
 	}
 	out := &InboundEmailListResponse{}
@@ -135,6 +147,16 @@ func (r *InboundEmailsResource) Get(ctx context.Context, id int) (*InboundEmailR
 		return nil, err
 	}
 	return out, nil
+}
+
+// SetRead marks an inbound email read or unread. Fetching it does not.
+func (r *InboundEmailsResource) SetRead(ctx context.Context, id int, read bool) error {
+	return r.client.patch(ctx, fmt.Sprintf("/inbound/%d", id), map[string]bool{"read": read}, nil)
+}
+
+// Delete removes an inbound email and its attachments. A mailbox copy stays.
+func (r *InboundEmailsResource) Delete(ctx context.Context, id int) error {
+	return r.client.delete(ctx, fmt.Sprintf("/inbound/%d", id), nil)
 }
 
 // ListAttachments returns attachment metadata for an inbound email.
@@ -180,4 +202,21 @@ func (r *InboundEmailsResource) Forward(ctx context.Context, id int, input *Forw
 		return nil, err
 	}
 	return out, nil
+}
+
+// InboundRecipient is an address mail was received on.
+type InboundRecipient struct {
+	Address string `json:"address"`
+	Count   int    `json:"count"`
+}
+
+// ListRecipients returns every address mail was received on.
+func (r *InboundEmailsResource) ListRecipients(ctx context.Context) ([]InboundRecipient, error) {
+	var out struct {
+		Recipients []InboundRecipient `json:"recipients"`
+	}
+	if err := r.client.get(ctx, "/inbound/recipients", nil, &out); err != nil {
+		return nil, err
+	}
+	return out.Recipients, nil
 }

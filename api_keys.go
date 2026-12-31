@@ -16,6 +16,8 @@ type APIKeyPermission string
 const (
 	APIKeyPermissionFullAccess    APIKeyPermission = "full_access"
 	APIKeyPermissionSendingAccess APIKeyPermission = "sending_access"
+	// APIKeyPermissionCustom holds exactly the scopes given with it.
+	APIKeyPermissionCustom APIKeyPermission = "custom"
 )
 
 // APIKeyMode indicates whether an API key is live or test.
@@ -36,6 +38,8 @@ type APIKey struct {
 	Name       string           `json:"name"`
 	KeyPrefix  string           `json:"keyPrefix"`
 	Permission APIKeyPermission `json:"permission"`
+	Scopes     []string         `json:"scopes,omitempty"`
+	AllowedIPs []string         `json:"allowedIps,omitempty"`
 	Mode       APIKeyMode       `json:"mode"`
 	DomainID   *int             `json:"domainId"`
 	LastUsedAt *string          `json:"lastUsedAt,omitempty"`
@@ -48,8 +52,14 @@ type APIKey struct {
 type CreateAPIKeyInput struct {
 	Name       string           `json:"name"`
 	Permission APIKeyPermission `json:"permission"`
-	Mode       APIKeyMode       `json:"mode,omitempty"`
-	DomainID   string           `json:"domain_id,omitempty"`
+	// Scopes is required with APIKeyPermissionCustom, and only allowed there.
+	Scopes []string `json:"scopes,omitempty"`
+	// AllowedIPs are the addresses and CIDR ranges the key works from.
+	AllowedIPs []string `json:"allowed_ips,omitempty"`
+	// ExpiresAt is the RFC 3339 time the key stops working.
+	ExpiresAt string     `json:"expires_at,omitempty"`
+	Mode      APIKeyMode `json:"mode,omitempty"`
+	DomainID  string     `json:"domain_id,omitempty"`
 	// AllowFullAccess must be true to mint a full_access key when the
 	// calling key is itself full_access (it guards against runaway
 	// delegation). Ignored for dashboard sessions.

@@ -22,8 +22,15 @@ type Template struct {
 	TextBody  string   `json:"textBody,omitempty"`
 	Variables []string `json:"variables,omitempty"`
 	Published bool     `json:"published"`
-	Version   int      `json:"version"`
-	CreatedAt string   `json:"createdAt"`
+	// Version is the draft revision; Version != PublishedVersion means the
+	// draft has unpublished changes.
+	Version int `json:"version"`
+	// PublishedVersion is the version every send renders; nil = never published.
+	PublishedVersion *int `json:"publishedVersion,omitempty"`
+	// Brand is the brand (brd_…) whose kit and images the template designs
+	// with; nil = the team's own. Set on single-template responses only.
+	Brand     *string `json:"brand,omitempty"`
+	CreatedAt string  `json:"createdAt"`
 }
 
 // CreateTemplateInput is the payload for POST /templates.
@@ -37,7 +44,8 @@ type CreateTemplateInput struct {
 	// template stores BuilderBlocks and PostStack compiles it to HTML.
 	BuilderType string `json:"builder_type,omitempty"`
 	// BuilderBlocks is the visual builder's document (an object wrapping
-	// the block list) when BuilderType is "visual".
+	// the block list) when BuilderType is "visual". A "version": 2 document
+	// is validated and renders with the brand kit; see the templates docs.
 	BuilderBlocks map[string]any `json:"builder_blocks,omitempty"`
 }
 
@@ -52,8 +60,14 @@ type UpdateTemplateInput struct {
 	// template stores BuilderBlocks and PostStack compiles it to HTML.
 	BuilderType string `json:"builder_type,omitempty"`
 	// BuilderBlocks is the visual builder's document (an object wrapping
-	// the block list) when BuilderType is "visual".
+	// the block list) when BuilderType is "visual". A "version": 2 document
+	// is validated and renders with the brand kit; see the templates docs.
 	BuilderBlocks map[string]any `json:"builder_blocks,omitempty"`
+	// Publish says whether the edit goes live (as a new version). nil = the
+	// default: true when the template is published, false when it is not.
+	// Point it at false to save a draft only (opt-in drafts); sends keep the
+	// published version until Publish.
+	Publish *bool `json:"publish,omitempty"`
 }
 
 // TemplatePreset is a starter template the user can copy with UsePreset.
@@ -74,6 +88,81 @@ type TemplatePresetsResponse struct {
 // RenderTemplateInput is the payload for POST /templates/:id/render.
 type RenderTemplateInput struct {
 	Variables map[string]string `json:"variables,omitempty"`
+	// Version picks the content: "draft" (default), "published" (what a send
+	// delivers) or a version number (int) from the history.
+	Version any `json:"version,omitempty"`
+	// ContactID previews the template as this contact (con_…, of the
+	// template's brand); Variables override the contact's.
+	ContactID string `json:"contact_id,omitempty"`
+}
+
+// SendTemplateTestInput is the payload for POST /templates/:id/test.
+type SendTemplateTestInput struct {
+	// To holds 1–5 addresses.
+	To []string `json:"to"`
+	// From is a sender on a verified domain of the team.
+	From      string            `json:"from"`
+	ContactID string            `json:"contact_id,omitempty"`
+	Version   any               `json:"version,omitempty"`
+	Variables map[string]string `json:"variables,omitempty"`
+}
+
+// SendTemplateTestResult says which addresses got a test copy.
+type SendTemplateTestResult struct {
+	Sent   []string `json:"sent"`
+	Failed []struct {
+		Email string `json:"email"`
+		Error string `json:"error"`
+		Code  string `json:"code,omitempty"`
+	} `json:"failed"`
+}
+
+// TemplateStarter is a visual (builder v2) starter document.
+type TemplateStarter struct {
+	ID            string         `json:"id"`
+	Name          string         `json:"name"`
+	Category      string         `json:"category"`
+	Description   string         `json:"description"`
+	Subject       string         `json:"subject"`
+	Variables     []string       `json:"variables"`
+	BuilderBlocks map[string]any `json:"builder_blocks"`
+}
+
+// UseTemplateStarterInput is the payload for POST /templates/starters/:id/use.
+type UseTemplateStarterInput struct {
+	// BrandID (brd_…) picks the brand whose kit styles the template.
+	BrandID string `json:"brand_id,omitempty"`
+	Name    string `json:"name,omitempty"`
+}
+
+// TemplateVersionSummary is a row of the version history (content omitted).
+type TemplateVersionSummary struct {
+	Version     int     `json:"version"`
+	Subject     *string `json:"subject"`
+	BuilderType string  `json:"builderType"`
+	CreatedBy   *int    `json:"createdBy"`
+	CreatedAt   string  `json:"createdAt"`
+	// Live is true for the version sends use right now.
+	Live bool `json:"live"`
+}
+
+// TemplateVersionList is the response of ListVersions.
+type TemplateVersionList struct {
+	Data             []TemplateVersionSummary `json:"data"`
+	DraftVersion     int                      `json:"draft_version"`
+	PublishedVersion *int                     `json:"published_version"`
+}
+
+// TemplateVersion is one version with its content.
+type TemplateVersion struct {
+	Version       int            `json:"version"`
+	Subject       *string        `json:"subject"`
+	HTMLBody      *string        `json:"htmlBody"`
+	TextBody      *string        `json:"textBody"`
+	BuilderType   string         `json:"builderType"`
+	BuilderBlocks map[string]any `json:"builderBlocks"`
+	CreatedBy     *int           `json:"createdBy"`
+	CreatedAt     string         `json:"createdAt"`
 }
 
 // RenderedTemplate is a template rendered with variables, without sending.
@@ -85,6 +174,8 @@ type RenderedTemplate struct {
 	// supplied; TemplateVariables are all the variables it uses.
 	MissingVariables  []string `json:"missing_variables"`
 	TemplateVariables []string `json:"template_variables"`
+	// ContactID is set when rendered as a contact.
+	ContactID string `json:"contact_id,omitempty"`
 }
 
 // TemplateListResponse wraps a paginated template collection.
@@ -178,7 +269,8 @@ func (r *TemplatesResource) Delete(ctx context.Context, id string) (*SuccessResp
 	return out, nil
 }
 
-// Publish marks a template as published.
+// Publish snapshots the draft as a new version and makes it the one every
+// send renders.
 func (r *TemplatesResource) Publish(ctx context.Context, id string) (*Template, error) {
 	out := &templateEnvelope{}
 	if err := r.client.post(ctx, fmt.Sprintf("/templates/%s/publish", url.PathEscape(id)), nil, out); err != nil {
@@ -235,4 +327,67 @@ func (r *TemplatesResource) Render(ctx context.Context, id string, input *Render
 		return nil, err
 	}
 	return out, nil
+}
+
+// ListVersions lists the template's published versions, newest first.
+func (r *TemplatesResource) ListVersions(ctx context.Context, id string) (*TemplateVersionList, error) {
+	out := &TemplateVersionList{}
+	if err := r.client.get(ctx, fmt.Sprintf("/templates/%s/versions", url.PathEscape(id)), nil, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// GetVersion returns one version with its content.
+func (r *TemplatesResource) GetVersion(ctx context.Context, id string, version int) (*TemplateVersion, error) {
+	out := &struct {
+		Version TemplateVersion `json:"version"`
+	}{}
+	if err := r.client.get(ctx, fmt.Sprintf("/templates/%s/versions/%d", url.PathEscape(id), version), nil, out); err != nil {
+		return nil, err
+	}
+	return &out.Version, nil
+}
+
+// RestoreVersion copies a version into the draft. Sends keep using the
+// published version until Publish.
+func (r *TemplatesResource) RestoreVersion(ctx context.Context, id string, version int) (*Template, error) {
+	out := &templateEnvelope{}
+	if err := r.client.post(ctx, fmt.Sprintf("/templates/%s/versions/%d/restore", url.PathEscape(id), version), nil, out); err != nil {
+		return nil, err
+	}
+	return &out.Template, nil
+}
+
+// SendTest sends a test copy (subject prefixed [Test]) to up to 5 addresses.
+// Copies count toward the monthly quota; suppressed addresses are refused.
+func (r *TemplatesResource) SendTest(ctx context.Context, id string, input *SendTemplateTestInput) (*SendTemplateTestResult, error) {
+	out := &SendTemplateTestResult{}
+	if err := r.client.post(ctx, fmt.Sprintf("/templates/%s/test", url.PathEscape(id)), input, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// ListStarters lists the visual starters (they take their look from the brand kit).
+func (r *TemplatesResource) ListStarters(ctx context.Context) ([]TemplateStarter, error) {
+	out := &struct {
+		Data []TemplateStarter `json:"data"`
+	}{}
+	if err := r.client.get(ctx, "/templates/starters", nil, out); err != nil {
+		return nil, err
+	}
+	return out.Data, nil
+}
+
+// UseStarter creates an unpublished visual template from a starter.
+func (r *TemplatesResource) UseStarter(ctx context.Context, starterID string, input *UseTemplateStarterInput) (*Template, error) {
+	if input == nil {
+		input = &UseTemplateStarterInput{}
+	}
+	out := &templateEnvelope{}
+	if err := r.client.post(ctx, fmt.Sprintf("/templates/starters/%s/use", url.PathEscape(starterID)), input, out); err != nil {
+		return nil, err
+	}
+	return &out.Template, nil
 }
